@@ -1,6 +1,7 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+import requests
 from app.config import settings
 from app.database import get_db
 from app.models.models import User, UserRole, JobSeekerProfile, RecruiterProfile, Company, NotificationPreference, NotificationType
@@ -11,6 +12,81 @@ from app.auth.supabase_auth import auto_provision_supabase_user
 from app.services.notification_service import create_notification
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+def _build_user_profile_response(user: User) -> dict:
+    """Builds the canonical user + profile payload used by /auth/me, /auth/login, and /auth/demo-login."""
+    profile_data = None
+    full_name = "User"
+    if user.role == UserRole.JOB_SEEKER:
+        p = user.seeker_profile
+        if p:
+            full_name = p.full_name or full_name
+            profile_data = {
+                "id": p.id,
+                "full_name": p.full_name,
+                "headline": p.headline,
+                "phone": p.phone,
+                "skills": json.loads(p.skills or "[]"),
+                "education": json.loads(p.education or "[]"),
+                "experience": json.loads(p.experience or "[]"),
+                "projects": json.loads(p.projects or "[]"),
+                "certifications": json.loads(p.certifications or "[]"),
+                "preferred_job_types": json.loads(p.preferred_job_types or "[]"),
+                "preferred_roles": json.loads(p.preferred_roles or "[]"),
+                "preferred_location_name": p.preferred_location_name,
+                "preferred_latitude": p.preferred_latitude,
+                "preferred_longitude": p.preferred_longitude,
+                "alert_radius_km": p.alert_radius_km,
+                "min_match_score": p.min_match_score,
+                "resume_url": p.resume_url,
+                "resume_filename": p.resume_filename,
+                "avatar_url": p.avatar_url,
+                "profile_completed": bool(p.profile_completed)
+            }
+    elif user.role == UserRole.RECRUITER:
+        p = user.recruiter_profile
+        if p:
+            full_name = p.full_name or full_name
+            profile_data = {
+                "id": p.id,
+                "full_name": p.full_name,
+                "designation": p.designation or "",
+                "phone": p.phone or "",
+                "avatar_url": p.avatar_url or "",
+                "skills": json.loads(p.skills or "[]"),
+                "profile_completed": bool(p.profile_completed),
+                "is_approved": p.is_approved,
+                "company": {
+                    "id": p.company.id,
+                    "name": p.company.name,
+                    "industry": p.company.industry or "",
+                    "location_name": p.company.location_name or "",
+                    "logo_url": p.company.logo_url,
+                    "website": p.company.website or "",
+                    "description": p.company.description or "",
+                    "size": p.company.size or "",
+                    "founded_year": p.company.founded_year,
+                    "is_verified": p.company.is_verified,
+                } if p.company else None
+            }
+    elif user.role == UserRole.ADMIN:
+        full_name = "Platform Admin"
+
+    is_complete = True
+    if profile_data and "profile_completed" in profile_data:
+        is_complete = bool(profile_data["profile_completed"])
+
+    return {
+        "id": user.id,
+        "supabase_uid": user.supabase_uid,
+        "email": user.email,
+        "role": user.role,
+        "full_name": full_name,
+        "is_verified": user.is_verified,
+        "profile_completed": is_complete,
+        "profile": profile_data
+    }
 
 @router.post("/register", response_model=Token)
 def register(user_in: UserRegister, db: Session = Depends(get_db)):
@@ -172,37 +248,78 @@ def register(user_in: UserRegister, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(credentials: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == credentials.email.lower()).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-            headers={"WWW-Authenticate": "Bearer"},
+    email = (credentials.email or "").strip().lower()
+    user = (
+        db.query(User)
+        .options(
+            joinedload(User.seeker_profile),
+            joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
         )
+        .filter(User.email == email)
+        .first()
+    )
 
     authenticated = False
-    if user.password_hash and user.password_hash != "supabase_auth_managed":
+    if user and user.password_hash and user.password_hash != "supabase_auth_managed":
         authenticated = verify_password(credentials.password, user.password_hash)
 
-    # If local check fails or user is managed by Supabase Auth, attempt Supabase verification
+    # If local check fails, user is missing locally, or managed by Supabase Auth, verify via Supabase Auth
     if not authenticated and settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:
         try:
-            import requests
             sb_url = f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/token?grant_type=password"
             sb_resp = requests.post(
                 sb_url,
-                json={"email": credentials.email.lower(), "password": credentials.password},
+                json={"email": email, "password": credentials.password},
                 headers={"apikey": settings.SUPABASE_ANON_KEY, "Content-Type": "application/json"},
                 timeout=8
             )
             if sb_resp.status_code == 200:
                 authenticated = True
-                user.password_hash = hash_password(credentials.password)
-                db.commit()
+                sb_data = sb_resp.json()
+                pw_hash = hash_password(credentials.password)
+                if user:
+                    user.password_hash = pw_hash
+                    db.commit()
+                else:
+                    sb_user = sb_data.get("user", {}) or {}
+                    meta = sb_user.get("user_metadata", {}) or {}
+                    user = auto_provision_supabase_user(db, {
+                        "sub": str(sb_user.get("id", "")),
+                        "email": email,
+                        "role": meta.get("role", UserRole.JOB_SEEKER).upper(),
+                        "full_name": meta.get("full_name") or email.split("@")[0],
+                        "company_name": meta.get("company_name", ""),
+                        "email_confirmed": bool(sb_user.get("email_confirmed_at", True)),
+                        "password_hash": pw_hash,
+                    })
+                    # Re-fetch with joinedload so profile & company are loaded cleanly
+                    user = (
+                        db.query(User)
+                        .options(
+                            joinedload(User.seeker_profile),
+                            joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
+                        )
+                        .filter(User.id == user.id)
+                        .first()
+                    )
+            else:
+                try:
+                    err_msg = (sb_resp.json().get("error_description") or sb_resp.json().get("msg") or "").lower()
+                    if "email not confirmed" in err_msg:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Your email address has not been verified yet. Please check your inbox or resend the verification email.",
+                        )
+                except HTTPException:
+                    raise
+                except Exception:
+                    pass
+        except HTTPException:
+            raise
         except Exception:
             pass
 
-    if not authenticated:
+    if not user or not authenticated:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -215,26 +332,11 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
             detail="Your account has been deactivated. Please contact support.",
         )
 
-    full_name = "User"
-    profile_completed = True
-    if user.role == UserRole.JOB_SEEKER and user.seeker_profile:
-        full_name = user.seeker_profile.full_name
-        profile_completed = bool(user.seeker_profile.profile_completed)
-    elif user.role == UserRole.RECRUITER and user.recruiter_profile:
-        full_name = user.recruiter_profile.full_name
-        profile_completed = bool(user.recruiter_profile.profile_completed)
-
     token = create_access_token(subject=user.id, role=user.role)
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "role": user.role,
-            "full_name": full_name,
-            "profile_completed": profile_completed
-        }
+        "user": _build_user_profile_response(user)
     }
 
 @router.get("/me")
@@ -242,71 +344,7 @@ def get_current_user_profile(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    profile_data = None
-    if user.role == UserRole.JOB_SEEKER:
-        p = user.seeker_profile
-        if p:
-            profile_data = {
-                "id": p.id,
-                "full_name": p.full_name,
-                "headline": p.headline,
-                "phone": p.phone,
-                "skills": json.loads(p.skills or "[]"),
-                "education": json.loads(p.education or "[]"),
-                "experience": json.loads(p.experience or "[]"),
-                "projects": json.loads(p.projects or "[]"),
-                "certifications": json.loads(p.certifications or "[]"),
-                "preferred_job_types": json.loads(p.preferred_job_types or "[]"),
-                "preferred_roles": json.loads(p.preferred_roles or "[]"),
-                "preferred_location_name": p.preferred_location_name,
-                "preferred_latitude": p.preferred_latitude,
-                "preferred_longitude": p.preferred_longitude,
-                "alert_radius_km": p.alert_radius_km,
-                "min_match_score": p.min_match_score,
-                "resume_url": p.resume_url,
-                "resume_filename": p.resume_filename,
-                "avatar_url": p.avatar_url,
-                "profile_completed": bool(p.profile_completed)
-            }
-    elif user.role == UserRole.RECRUITER:
-        p = user.recruiter_profile
-        if p:
-            profile_data = {
-                "id": p.id,
-                "full_name": p.full_name,
-                "designation": p.designation or "",
-                "phone": p.phone or "",
-                "avatar_url": p.avatar_url or "",
-                "skills": json.loads(p.skills or "[]"),
-                "profile_completed": bool(p.profile_completed),
-                "is_approved": p.is_approved,
-                "company": {
-                    "id": p.company.id,
-                    "name": p.company.name,
-                    "industry": p.company.industry or "",
-                    "location_name": p.company.location_name or "",
-                    "logo_url": p.company.logo_url,
-                    "website": p.company.website or "",
-                    "description": p.company.description or "",
-                    "size": p.company.size or "",
-                    "founded_year": p.company.founded_year,
-                    "is_verified": p.company.is_verified,
-                } if p.company else None
-            }
-
-    is_complete = True
-    if profile_data and "profile_completed" in profile_data:
-        is_complete = bool(profile_data["profile_completed"])
-
-    return {
-        "id": user.id,
-        "supabase_uid": user.supabase_uid,
-        "email": user.email,
-        "role": user.role,
-        "is_verified": user.is_verified,
-        "profile_completed": is_complete,
-        "profile": profile_data
-    }
+    return _build_user_profile_response(user)
 
 @router.post("/supabase-sync")
 def supabase_sync(sync_in: SupabaseSyncRequest, db: Session = Depends(get_db)):
@@ -323,7 +361,7 @@ def supabase_sync(sync_in: SupabaseSyncRequest, db: Session = Depends(get_db)):
         "email_confirmed": True,
     }
     user = auto_provision_supabase_user(db, user_info)
-    return get_current_user_profile(user=user, db=db)
+    return _build_user_profile_response(user)
 
 @router.post("/demo-login/{role}")
 def demo_login(role: str, db: Session = Depends(get_db)):
@@ -338,35 +376,33 @@ def demo_login(role: str, db: Session = Depends(get_db)):
     if not target:
         raise HTTPException(status_code=400, detail="Invalid demo role. Choose: seeker, recruiter, or admin.")
         
-    user = db.query(User).filter(User.email == target[1]).first()
+    user = (
+        db.query(User)
+        .options(
+            joinedload(User.seeker_profile),
+            joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
+        )
+        .filter(User.email == target[1])
+        .first()
+    )
     if not user:
         # Fallback to any user with that role
-        user = db.query(User).filter(User.role == target[0]).first()
+        user = (
+            db.query(User)
+            .options(
+                joinedload(User.seeker_profile),
+                joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
+            )
+            .filter(User.role == target[0])
+            .first()
+        )
         
     if not user:
         raise HTTPException(status_code=404, detail="Demo account not found. Please ensure database is seeded.")
-
-    full_name = "Sarah Rahman" if user.role == UserRole.JOB_SEEKER else ("Recruiter" if user.role == UserRole.RECRUITER else "Platform Admin")
-    if user.seeker_profile:
-        full_name = user.seeker_profile.full_name
-    elif user.recruiter_profile:
-        full_name = user.recruiter_profile.full_name
-
-    profile_completed = True
-    if user.role == UserRole.JOB_SEEKER and user.seeker_profile:
-        profile_completed = bool(user.seeker_profile.profile_completed)
-    elif user.role == UserRole.RECRUITER and user.recruiter_profile:
-        profile_completed = bool(user.recruiter_profile.profile_completed)
 
     token = create_access_token(subject=user.id, role=user.role)
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "role": user.role,
-            "full_name": full_name,
-            "profile_completed": profile_completed
-        }
+        "user": _build_user_profile_response(user)
     }

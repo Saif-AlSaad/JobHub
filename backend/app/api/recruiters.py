@@ -1,6 +1,6 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.models import RecruiterProfile, Job, Application, Company, JobSeekerProfile
 from app.auth.deps import get_current_recruiter
@@ -25,7 +25,14 @@ def get_recruiter_dashboard(
     jobs = db.query(Job).filter(Job.recruiter_id == recruiter.id).order_by(Job.created_at.desc()).all()
     job_ids = [j.id for j in jobs]
 
-    applications = db.query(Application).filter(Application.job_id.in_(job_ids)).all() if job_ids else []
+    applications = (
+        db.query(Application)
+        .options(joinedload(Application.seeker), joinedload(Application.job))
+        .filter(Application.job_id.in_(job_ids))
+        .all()
+        if job_ids
+        else []
+    )
 
     total_apps = len(applications)
     shortlisted_apps = [a for a in applications if a.status in ["SHORTLISTED", "INTERVIEW", "HIRED"]]

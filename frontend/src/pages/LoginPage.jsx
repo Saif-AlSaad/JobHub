@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
@@ -20,11 +20,17 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { warmUpBackend } from '../services/api';
 
 export default function LoginPage() {
   const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Wake up sleeping backend server as soon as the user opens the login page
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
 
   // Role can be 'seeker' | 'recruiter' | null (null renders Page 1: Role Selection)
   const currentRole = searchParams.get('role');

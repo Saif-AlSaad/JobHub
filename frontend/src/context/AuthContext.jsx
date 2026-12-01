@@ -4,7 +4,6 @@ import {
   isSupabaseConfigured,
   supabase,
   signUpWithEmail,
-  signInWithEmail,
   signOut as supabaseSignOut,
   getSession,
 } from '../services/supabaseClient';
@@ -38,31 +37,32 @@ export const AuthProvider = ({ children }) => {
     let authListener = null;
 
     async function initAuth() {
-      if (isSupabaseConfigured && supabase) {
+      const existingToken = localStorage.getItem('jobhub_token');
+      if (existingToken) {
+        await fetchCurrentUser(existingToken);
+      } else if (isSupabaseConfigured && supabase) {
         try {
           const session = await getSession();
           if (session?.access_token) {
             localStorage.setItem('jobhub_token', session.access_token);
             setToken(session.access_token);
             await fetchCurrentUser(session.access_token);
-          } else if (token) {
-            await fetchCurrentUser(token);
           } else {
             setLoading(false);
           }
         } catch (e) {
           console.warn('Error reading Supabase session:', e);
-          if (token) {
-            await fetchCurrentUser(token);
-          } else {
-            setLoading(false);
-          }
+          setLoading(false);
         }
+      } else {
+        setLoading(false);
+      }
 
-        // Listen for Supabase session changes
+      if (isSupabaseConfigured && supabase) {
+        // Listen for Supabase session changes (e.g. email confirmation callback when no local JWT is active)
         const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
           if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-            if (session?.access_token) {
+            if (session?.access_token && !localStorage.getItem('jobhub_token')) {
               localStorage.setItem('jobhub_token', session.access_token);
               setToken(session.access_token);
               await fetchCurrentUser(session.access_token);
@@ -76,13 +76,6 @@ export const AuthProvider = ({ children }) => {
           }
         });
         authListener = data?.subscription;
-      } else {
-        // Local token fallback
-        if (token) {
-          fetchCurrentUser(token);
-        } else {
-          setLoading(false);
-        }
       }
     }
 
@@ -96,32 +89,19 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = async (email, password) => {
-    if (isSupabaseConfigured) {
-      try {
-        const { session, user: sbUser } = await signInWithEmail(email, password);
-        if (session?.access_token) {
-          localStorage.setItem('jobhub_token', session.access_token);
-          setToken(session.access_token);
-          const currentUser = await fetchCurrentUser(session.access_token);
-          return {
-            access_token: session.access_token,
-            user: currentUser || sbUser,
-          };
-        }
-      } catch (err) {
-        // If unconfirmed email, propagate distinct error message
-        if (err.message?.toLowerCase().includes('email not confirmed')) {
-          throw new Error('Your email address has not been verified yet. Please check your inbox or resend the verification email.');
-        }
-        throw err;
-      }
-    }
-
-    // Backend / Local login fallback
+    // Primary fast path: single-round-trip backend login (supports both local & Supabase accounts)
+    // Returns a fast local HS256 JWT + full user/profile payload so we avoid duplicate /auth/me & Supabase REST calls
     const res = await api.post('/auth/login', { email, password });
-    localStorage.setItem('jobhub_token', res.data.access_token);
-    setToken(res.data.access_token);
-    await fetchCurrentUser(res.data.access_token);
+    const accessToken = res.data.access_token;
+    localStorage.setItem('jobhub_token', accessToken);
+    setToken(accessToken);
+
+    if (res.data.user && res.data.user.profile !== undefined) {
+      setUser(res.data.user);
+      setLoading(false);
+    } else {
+      await fetchCurrentUser(accessToken);
+    }
     return res.data;
   };
 
@@ -169,9 +149,15 @@ export const AuthProvider = ({ children }) => {
 
   const demoLogin = async (role) => {
     const res = await api.post(`/auth/demo-login/${role}`);
-    localStorage.setItem('jobhub_token', res.data.access_token);
-    setToken(res.data.access_token);
-    await fetchCurrentUser(res.data.access_token);
+    const accessToken = res.data.access_token;
+    localStorage.setItem('jobhub_token', accessToken);
+    setToken(accessToken);
+    if (res.data.user && res.data.user.profile !== undefined) {
+      setUser(res.data.user);
+      setLoading(false);
+    } else {
+      await fetchCurrentUser(accessToken);
+    }
     return res.data;
   };
 

@@ -1,7 +1,7 @@
 from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.models import User, UserRole, JobSeekerProfile, RecruiterProfile
 from app.auth.security import decode_access_token
@@ -17,20 +17,28 @@ def resolve_user_from_token(token: str, db: Session) -> Optional[User]:
     if not token:
         return None
 
-    # 1. Try resolving using JobHub local JWT
+    # 1. Try resolving using JobHub local JWT (eagerly load role profile & company in 1 query)
     payload = decode_access_token(token)
     if payload:
         user_id = payload.get("sub")
         if user_id:
             try:
-                user = db.query(User).filter(User.id == int(user_id)).first()
+                user = (
+                    db.query(User)
+                    .options(
+                        joinedload(User.seeker_profile),
+                        joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
+                    )
+                    .filter(User.id == int(user_id))
+                    .first()
+                )
                 if user:
                     return user
             except (ValueError, TypeError):
                 # Non-integer sub (e.g. Supabase UID string)
                 pass
 
-    # 2. Try resolving via Supabase Auth (JWT verification or REST lookup)
+    # 2. Try resolving via Supabase Auth (JWKS/secret verification or REST lookup)
     supabase_info = verify_and_extract_supabase_user(token)
     if supabase_info:
         user = auto_provision_supabase_user(db, supabase_info)
@@ -87,7 +95,7 @@ def get_current_seeker(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access restricted to job seekers only",
         )
-    profile = db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
+    profile = current_user.seeker_profile or db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -104,7 +112,7 @@ def get_current_recruiter(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access restricted to recruiters only",
         )
-    profile = db.query(RecruiterProfile).filter(RecruiterProfile.user_id == current_user.id).first()
+    profile = current_user.recruiter_profile or db.query(RecruiterProfile).filter(RecruiterProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
