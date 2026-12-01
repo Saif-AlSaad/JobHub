@@ -7,7 +7,7 @@ from app.config import settings
 def hash_password(password: str) -> str:
     """Hash a plaintext password using bcrypt."""
     pw_bytes = password.encode('utf-8')
-    salt = bcrypt.gensalt(rounds=12)
+    salt = bcrypt.gensalt(rounds=10)
     return bcrypt.hashpw(pw_bytes, salt).decode('utf-8')
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

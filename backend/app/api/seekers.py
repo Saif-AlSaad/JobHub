@@ -1,6 +1,6 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
 from app.database import get_db
 from app.models.models import JobSeekerProfile, Job, Application, MatchRecord, Notification, Company
@@ -109,13 +109,18 @@ def get_dashboard_summary(
     if seeker.resume_url or seeker.resume_filename: strength += 10
     profile_strength = min(100, strength)
 
-    # 2. Key Counts
-    apps = db.query(Application).filter(Application.seeker_id == seeker.id).all()
+    # 2. Key Counts (eagerly load job & company for recent_apps)
+    apps = (
+        db.query(Application)
+        .options(joinedload(Application.job).joinedload(Job.company))
+        .filter(Application.seeker_id == seeker.id)
+        .all()
+    )
     applications_count = len(apps)
     shortlisted_count = len([a for a in apps if a.status in ["SHORTLISTED", "INTERVIEW", "HIRED"]])
 
-    # 3. Retrieve or compute matches for active jobs
-    jobs = db.query(Job).filter(Job.status == "ACTIVE").all()
+    # 3. Retrieve or compute matches for active jobs (eagerly load company to avoid N+1 queries)
+    jobs = db.query(Job).options(joinedload(Job.company)).filter(Job.status == "ACTIVE").all()
     seeker_dict = {
         "skills": skills_list,
         "headline": seeker.headline,

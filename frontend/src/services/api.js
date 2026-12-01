@@ -13,6 +13,15 @@ import {
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
+/**
+ * Lightweight non-blocking ping to wake up sleeping backend instances (e.g. Render free tier)
+ * while the user is on the login/register screen.
+ */
+export function warmUpBackend() {
+  const rootUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, '') || '/';
+  fetch(rootUrl, { method: 'GET', mode: 'cors' }).catch(() => {});
+}
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {

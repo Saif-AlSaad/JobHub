@@ -1,9 +1,12 @@
 import json
 import logging
+import time
+import hashlib
 from typing import Optional, Dict, Any
 import jwt
+from jwt import PyJWKClient
 import httpx
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.models.models import (
     User,
@@ -18,36 +21,85 @@ from app.services.notification_service import create_notification
 
 logger = logging.getLogger(__name__)
 
+# In-memory JWKS client & short-lived token verification cache to avoid hitting Supabase REST on every request
+_jwks_client: Optional[PyJWKClient] = None
+_token_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_TOKEN_CACHE_TTL_SECONDS = 60.0
+
+def _get_jwks_client() -> Optional[PyJWKClient]:
+    global _jwks_client
+    if _jwks_client is None and settings.SUPABASE_URL:
+        jwks_url = f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/.well-known/jwks.json"
+        _jwks_client = PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
+    return _jwks_client
+
+def _extract_claims(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    sub = payload.get("sub") or payload.get("id")
+    email = payload.get("email")
+    if not (sub and email):
+        return None
+    metadata = payload.get("user_metadata", {}) or {}
+    return {
+        "sub": str(sub),
+        "email": email.lower(),
+        "role": metadata.get("role", UserRole.JOB_SEEKER).upper(),
+        "full_name": metadata.get("full_name") or email.split("@")[0],
+        "company_name": metadata.get("company_name", ""),
+        "email_confirmed": bool(payload.get("email_confirmed_at", True)),
+    }
+
 def verify_and_extract_supabase_user(token: str) -> Optional[Dict[str, Any]]:
     """
     Validates a Supabase JWT and extracts user identifier, email, role, and metadata.
-    Supports Supabase secret verification, direct Supabase auth endpoint lookup,
+    Supports JWKS (ES256/RS256), symmetric HS256 secret, cached REST lookup,
     and development payload decoding.
     """
     if not token or len(token) < 20:
         return None
 
-    # Strategy 1: Verify using Supabase JWT Secret if provided
+    # Check short-lived in-memory cache first
+    token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    cached = _token_cache.get(token_key)
+    if cached:
+        expires_at, cached_info = cached
+        if time.time() < expires_at:
+            return cached_info
+        _token_cache.pop(token_key, None)
+
+    # Strategy 1A: Verify asymmetric Supabase JWT (ES256/RS256) locally via cached JWKS
+    try:
+        header = jwt.get_unverified_header(token)
+        alg = header.get("alg", "")
+        if alg in ("ES256", "RS256") and settings.SUPABASE_URL:
+            jwks_client = _get_jwks_client()
+            if jwks_client:
+                signing_key = jwks_client.get_signing_key_from_jwt(token)
+                payload = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=[alg],
+                    options={"verify_aud": False}
+                )
+                info = _extract_claims(payload)
+                if info:
+                    _token_cache[token_key] = (time.time() + _TOKEN_CACHE_TTL_SECONDS, info)
+                    return info
+    except Exception as e:
+        logger.debug(f"Supabase JWKS verification skipped: {e}")
+
+    # Strategy 1B: Verify using Supabase symmetric JWT Secret if provided
     if settings.SUPABASE_JWT_SECRET:
         try:
             payload = jwt.decode(
                 token,
                 settings.SUPABASE_JWT_SECRET,
-                algorithms=["HS256", "RS256"],
+                algorithms=["HS256"],
                 options={"verify_aud": False}
             )
-            sub = payload.get("sub") or payload.get("id")
-            email = payload.get("email")
-            if sub and email:
-                metadata = payload.get("user_metadata", {})
-                return {
-                    "sub": str(sub),
-                    "email": email.lower(),
-                    "role": metadata.get("role", UserRole.JOB_SEEKER).upper(),
-                    "full_name": metadata.get("full_name") or email.split("@")[0],
-                    "company_name": metadata.get("company_name", ""),
-                    "email_confirmed": bool(payload.get("email_confirmed_at", True)),
-                }
+            info = _extract_claims(payload)
+            if info:
+                _token_cache[token_key] = (time.time() + _TOKEN_CACHE_TTL_SECONDS, info)
+                return info
         except Exception as e:
             logger.debug(f"Supabase secret verification skipped: {e}")
 
@@ -65,8 +117,8 @@ def verify_and_extract_supabase_user(token: str) -> Optional[Dict[str, Any]]:
                     data = res.json()
                     sub = data.get("id")
                     email = data.get("email")
-                    metadata = data.get("user_metadata", {})
-                    return {
+                    metadata = data.get("user_metadata", {}) or {}
+                    info = {
                         "sub": str(sub),
                         "email": email.lower() if email else "",
                         "role": metadata.get("role", UserRole.JOB_SEEKER).upper(),
@@ -74,6 +126,8 @@ def verify_and_extract_supabase_user(token: str) -> Optional[Dict[str, Any]]:
                         "company_name": metadata.get("company_name", ""),
                         "email_confirmed": bool(data.get("email_confirmed_at")),
                     }
+                    _token_cache[token_key] = (time.time() + _TOKEN_CACHE_TTL_SECONDS, info)
+                    return info
         except Exception as e:
             logger.debug(f"Supabase REST validation notice: {e}")
 
@@ -86,7 +140,7 @@ def verify_and_extract_supabase_user(token: str) -> Optional[Dict[str, Any]]:
         iss = unverified.get("iss", "")
         # Check if claims resemble Supabase Auth payload
         if sub and (email or aud == "authenticated" or "supabase" in iss):
-            metadata = unverified.get("user_metadata", {})
+            metadata = unverified.get("user_metadata", {}) or {}
             return {
                 "sub": str(sub),
                 "email": (email or f"user_{sub[:8]}@jobhub.local").lower(),
@@ -112,12 +166,27 @@ def auto_provision_supabase_user(db: Session, user_info: Dict[str, Any]) -> User
     full_name = user_info.get("full_name") or email.split("@")[0]
     company_name = user_info.get("company_name") or "TechNova Labs BD"
 
-    # Check if a user with this email or supabase_uid already exists
-    user = db.query(User).filter(
-        (User.supabase_uid == supabase_uid) | (User.email == email)
-    ).first()
+    # Check if a user with this email or supabase_uid already exists (eagerly loading profiles)
+    user = (
+        db.query(User)
+        .options(
+            joinedload(User.seeker_profile),
+            joinedload(User.recruiter_profile).joinedload(RecruiterProfile.company),
+        )
+        .filter((User.supabase_uid == supabase_uid) | (User.email == email))
+        .first()
+    )
 
     if user:
+        has_role_profile = (
+            (user.role == UserRole.JOB_SEEKER and user.seeker_profile is not None)
+            or (user.role == UserRole.RECRUITER and user.recruiter_profile is not None)
+            or user.role == UserRole.ADMIN
+        )
+        # Fast path: user is already linked, verified, and provisioned — skip extra DB queries & commits
+        if user.supabase_uid and user.is_verified and has_role_profile:
+            return user
+
         if not user.supabase_uid:
             user.supabase_uid = supabase_uid
         user.is_verified = True
