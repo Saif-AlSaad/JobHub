@@ -10,7 +10,9 @@ from app.schemas.schemas import JobCreate, JobUpdate, JobResponse
 from app.ai.job_parser import extract_job_requirements
 from app.services.matching_service import compute_hybrid_match
 from app.services.notification_service import evaluate_and_notify_seekers_for_new_job
-from app.services.location_service import get_coordinates_for_location
+from app.services.location_service import (
+    get_coordinates_for_location, normalize_district, detect_district, resolve_office_coordinates
+)
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -40,9 +42,19 @@ def create_job(
     """
     Creates a new job post and queues background matching & notification pipeline.
     """
-    coords = get_coordinates_for_location(job_in.location_name)
-    lat = job_in.latitude or coords[0]
-    lon = job_in.longitude or coords[1]
+    # Office district: the recruiter's choice if given (must be a real district), else detected from the location text
+    if job_in.district:
+        district = normalize_district(job_in.district)
+        if not district:
+            raise HTTPException(status_code=400, detail=f"Unknown district: {job_in.district}")
+    else:
+        district = detect_district(job_in.location_name)
+
+    # Office coordinates: explicit coordinates if the client sent them, else resolved from area / district
+    coords = resolve_office_coordinates(job_in.location_name, district)
+    coords_given = {"latitude", "longitude"} <= job_in.model_fields_set
+    lat = job_in.latitude if (coords_given and job_in.latitude is not None) else coords[0]
+    lon = job_in.longitude if (coords_given and job_in.longitude is not None) else coords[1]
 
     company_id = recruiter.company_id
     if not company_id:
@@ -62,6 +74,7 @@ def create_job(
         latitude=lat,
         longitude=lon,
         is_remote=job_in.is_remote,
+        district=district,
         salary_min=job_in.salary_min,
         salary_max=job_in.salary_max,
         salary_currency=job_in.salary_currency,
@@ -196,6 +209,7 @@ def list_jobs(
             "company": company_data,
             "job_type": job.job_type,
             "location_name": job.location_name,
+            "district": job.district,
             "latitude": job.latitude,
             "longitude": job.longitude,
             "is_remote": job.is_remote,
@@ -324,6 +338,7 @@ def get_job_details(
         "responsibilities": job.responsibilities,
         "job_type": job.job_type,
         "location_name": job.location_name,
+        "district": job.district,
         "latitude": job.latitude,
         "longitude": job.longitude,
         "is_remote": job.is_remote,

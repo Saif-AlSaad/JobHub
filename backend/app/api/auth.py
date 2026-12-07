@@ -39,6 +39,8 @@ def _build_user_profile_response(user: User) -> dict:
                 "preferred_longitude": p.preferred_longitude,
                 "alert_radius_km": p.alert_radius_km,
                 "min_match_score": p.min_match_score,
+                "alert_mode": p.alert_mode or "RADIUS",
+                "alert_districts": json.loads(p.alert_districts or "[]"),
                 "resume_url": p.resume_url,
                 "resume_filename": p.resume_filename,
                 "avatar_url": p.avatar_url,

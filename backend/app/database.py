@@ -68,6 +68,11 @@ def init_db():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_uid VARCHAR(64)" if not is_sqlite else "ALTER TABLE users ADD COLUMN supabase_uid VARCHAR(64)",
         f"ALTER TABLE recruiter_profiles ADD COLUMN IF NOT EXISTS profile_completed BOOLEAN DEFAULT {boolean_default}" if not is_sqlite else f"ALTER TABLE recruiter_profiles ADD COLUMN profile_completed BOOLEAN DEFAULT {boolean_default}",
         "ALTER TABLE recruiter_profiles ADD COLUMN IF NOT EXISTS skills TEXT DEFAULT '[]'" if not is_sqlite else "ALTER TABLE recruiter_profiles ADD COLUMN skills TEXT DEFAULT '[]'",
+        # District-based job alerts
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS district VARCHAR(100)" if not is_sqlite else "ALTER TABLE jobs ADD COLUMN district VARCHAR(100)",
+        "CREATE INDEX IF NOT EXISTS ix_jobs_district ON jobs (district)",
+        "ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS alert_mode VARCHAR(20) DEFAULT 'RADIUS'" if not is_sqlite else "ALTER TABLE job_seeker_profiles ADD COLUMN alert_mode VARCHAR(20) DEFAULT 'RADIUS'",
+        "ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS alert_districts TEXT DEFAULT '[]'" if not is_sqlite else "ALTER TABLE job_seeker_profiles ADD COLUMN alert_districts TEXT DEFAULT '[]'",
     ]
 
     for stmt in statements:
@@ -77,3 +82,26 @@ def init_db():
                 conn.commit()
         except Exception:
             pass
+
+    backfill_job_districts()
+
+def backfill_job_districts():
+    """Fills jobs.district from location text for existing jobs that have none. Safe to run repeatedly."""
+    from sqlalchemy import text
+    from app.services.location_service import detect_district
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT id, location_name FROM jobs WHERE district IS NULL")).fetchall()
+            updated = 0
+            for job_id, location_name in rows:
+                district = detect_district(location_name)
+                if district:
+                    conn.execute(
+                        text("UPDATE jobs SET district = :district WHERE id = :id AND district IS NULL"),
+                        {"district": district, "id": job_id},
+                    )
+                    updated += 1
+            conn.commit()
+            return updated
+    except Exception:
+        return 0

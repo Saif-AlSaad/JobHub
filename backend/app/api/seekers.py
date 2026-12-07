@@ -7,7 +7,9 @@ from app.models.models import JobSeekerProfile, Job, Application, MatchRecord, N
 from app.auth.deps import get_current_seeker
 from app.schemas.schemas import JobSeekerProfileUpdate
 from app.services.matching_service import compute_hybrid_match, get_skill_roadmap
-from app.services.location_service import get_coordinates_for_location
+from app.services.location_service import get_coordinates_for_location, normalize_district_list
+
+ALERT_MODES = {"RADIUS", "DISTRICT"}
 
 router = APIRouter(prefix="/seekers", tags=["Job Seekers"])
 
@@ -31,6 +33,8 @@ def get_profile(seeker: JobSeekerProfile = Depends(get_current_seeker)):
         "preferred_longitude": seeker.preferred_longitude,
         "alert_radius_km": seeker.alert_radius_km or 10.0,
         "min_match_score": seeker.min_match_score or 70.0,
+        "alert_mode": seeker.alert_mode or "RADIUS",
+        "alert_districts": json.loads(seeker.alert_districts or "[]"),
         "avatar_url": seeker.avatar_url,
         "resume_url": seeker.resume_url,
         "resume_filename": seeker.resume_filename,
@@ -43,6 +47,18 @@ def update_profile(
     seeker: JobSeekerProfile = Depends(get_current_seeker),
     db: Session = Depends(get_db)
 ):
+    # Validate job-alert area settings before changing anything
+    new_alert_mode = None
+    if update_data.alert_mode is not None:
+        new_alert_mode = update_data.alert_mode.strip().upper()
+        if new_alert_mode not in ALERT_MODES:
+            raise HTTPException(status_code=400, detail="alert_mode must be 'RADIUS' or 'DISTRICT'")
+    new_alert_districts = None
+    if update_data.alert_districts is not None:
+        new_alert_districts, unknown = normalize_district_list(update_data.alert_districts)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown district(s): {', '.join(unknown)}")
+
     if update_data.full_name is not None:
         seeker.full_name = update_data.full_name
     if update_data.headline is not None:
@@ -64,6 +80,10 @@ def update_profile(
         seeker.alert_radius_km = update_data.alert_radius_km
     if update_data.min_match_score is not None:
         seeker.min_match_score = update_data.min_match_score
+    if new_alert_mode is not None:
+        seeker.alert_mode = new_alert_mode
+    if new_alert_districts is not None:
+        seeker.alert_districts = json.dumps(new_alert_districts)
     if update_data.skills is not None:
         seeker.skills = json.dumps(update_data.skills)
     if update_data.education is not None:

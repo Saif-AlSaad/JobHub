@@ -2,6 +2,7 @@ import datetime
 from sqlalchemy import (
     Column, Integer, String, Boolean, Float, Text, DateTime, ForeignKey, Enum, Table, UniqueConstraint
 )
+from sqlalchemy import event
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -118,6 +119,10 @@ class JobSeekerProfile(Base):
     alert_radius_km = Column(Float, default=10.0)
     min_match_score = Column(Float, default=70.0)
 
+    # Job alert area: "RADIUS" (within alert_radius_km) or "DISTRICT" (anywhere in alert_districts)
+    alert_mode = Column(String(20), default="RADIUS")
+    alert_districts = Column(Text, default='[]')  # JSON list of district names, e.g. ["Dhaka", "Gazipur"]
+
     # Academic & Background JSON fields
     education = Column(Text, default='[]')  # list of {degree, university, graduation_year, cgpa}
     experience = Column(Text, default='[]') # list of {title, company, duration, description}
@@ -157,6 +162,7 @@ class Job(Base):
     latitude = Column(Float, default=23.8103)
     longitude = Column(Float, default=90.4125)
     is_remote = Column(Boolean, default=False)
+    district = Column(String(100), nullable=True, index=True)  # Office district, e.g. "Dhaka"
 
     # Compensation
     salary_min = Column(Integer, nullable=True)
@@ -296,3 +302,11 @@ class AdminReport(Base):
     reason = Column(Text, nullable=False)
     status = Column(String(50), default="PENDING")
     created_at = Column(DateTime, default=get_utc_now)
+
+
+@event.listens_for(Job, "before_insert")
+def _fill_job_district(mapper, connection, target):
+    """Fill a new job's district from its location text when none was given."""
+    if not target.district:
+        from app.services.location_service import detect_district
+        target.district = detect_district(target.location_name)
