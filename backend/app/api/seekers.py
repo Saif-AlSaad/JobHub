@@ -1,5 +1,5 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
 from app.database import get_db
@@ -7,7 +7,19 @@ from app.models.models import JobSeekerProfile, Job, Application, MatchRecord, N
 from app.auth.deps import get_current_seeker
 from app.schemas.schemas import JobSeekerProfileUpdate
 from app.services.matching_service import compute_hybrid_match, get_skill_roadmap
-from app.services.location_service import get_coordinates_for_location
+from app.services.location_service import get_coordinates_for_location, normalize_district_list
+from app.services.job_alert_service import notify_matching_jobs_for_seeker
+
+ALERT_MODES = {"RADIUS", "DISTRICT"}
+
+
+def _alert_relevant_state(seeker: JobSeekerProfile) -> tuple:
+    """Profile fields that change which jobs a seeker should be alerted about."""
+    return (
+        seeker.alert_mode, seeker.alert_districts, seeker.alert_radius_km, seeker.min_match_score,
+        seeker.preferred_latitude, seeker.preferred_longitude, seeker.skills, seeker.headline,
+        seeker.education, seeker.experience, seeker.projects, seeker.preferred_job_types,
+    )
 
 router = APIRouter(prefix="/seekers", tags=["Job Seekers"])
 
@@ -31,6 +43,8 @@ def get_profile(seeker: JobSeekerProfile = Depends(get_current_seeker)):
         "preferred_longitude": seeker.preferred_longitude,
         "alert_radius_km": seeker.alert_radius_km or 10.0,
         "min_match_score": seeker.min_match_score or 70.0,
+        "alert_mode": seeker.alert_mode or "RADIUS",
+        "alert_districts": json.loads(seeker.alert_districts or "[]"),
         "avatar_url": seeker.avatar_url,
         "resume_url": seeker.resume_url,
         "resume_filename": seeker.resume_filename,
@@ -40,9 +54,24 @@ def get_profile(seeker: JobSeekerProfile = Depends(get_current_seeker)):
 @router.put("/profile")
 def update_profile(
     update_data: JobSeekerProfileUpdate,
+    background_tasks: BackgroundTasks,
     seeker: JobSeekerProfile = Depends(get_current_seeker),
     db: Session = Depends(get_db)
 ):
+    # Validate job-alert area settings before changing anything
+    new_alert_mode = None
+    if update_data.alert_mode is not None:
+        new_alert_mode = update_data.alert_mode.strip().upper()
+        if new_alert_mode not in ALERT_MODES:
+            raise HTTPException(status_code=400, detail="alert_mode must be 'RADIUS' or 'DISTRICT'")
+    new_alert_districts = None
+    if update_data.alert_districts is not None:
+        new_alert_districts, unknown = normalize_district_list(update_data.alert_districts)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown district(s): {', '.join(unknown)}")
+
+    state_before = _alert_relevant_state(seeker)
+
     if update_data.full_name is not None:
         seeker.full_name = update_data.full_name
     if update_data.headline is not None:
@@ -64,6 +93,10 @@ def update_profile(
         seeker.alert_radius_km = update_data.alert_radius_km
     if update_data.min_match_score is not None:
         seeker.min_match_score = update_data.min_match_score
+    if new_alert_mode is not None:
+        seeker.alert_mode = new_alert_mode
+    if new_alert_districts is not None:
+        seeker.alert_districts = json.dumps(new_alert_districts)
     if update_data.skills is not None:
         seeker.skills = json.dumps(update_data.skills)
     if update_data.education is not None:
@@ -79,6 +112,11 @@ def update_profile(
         
     db.commit()
     db.refresh(seeker)
+
+    # New alert area or profile details may reveal matching jobs: check them after responding
+    if _alert_relevant_state(seeker) != state_before:
+        background_tasks.add_task(notify_matching_jobs_for_seeker, seeker.id)
+
     return {"status": "success", "message": "Profile updated successfully"}
 
 @router.get("/dashboard-summary")

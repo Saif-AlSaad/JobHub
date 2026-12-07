@@ -78,6 +78,8 @@ class JobSeekerProfileUpdate(BaseModel):
     preferred_longitude: Optional[float] = None
     alert_radius_km: Optional[float] = None
     min_match_score: Optional[float] = None
+    alert_mode: Optional[str] = None  # "RADIUS" or "DISTRICT"
+    alert_districts: Optional[List[str]] = None  # e.g. ["Dhaka", "Gazipur"]
     education: Optional[List[Dict[str, Any]]] = None
     experience: Optional[List[Dict[str, Any]]] = None
     projects: Optional[List[Dict[str, Any]]] = None
@@ -100,6 +102,8 @@ class JobSeekerProfileResponse(BaseModel):
     preferred_longitude: float
     alert_radius_km: float
     min_match_score: float
+    alert_mode: Optional[str] = "RADIUS"
+    alert_districts: List[str] = []
     education: List[Dict[str, Any]]
     experience: List[Dict[str, Any]]
     projects: List[Dict[str, Any]]
@@ -156,6 +160,7 @@ class JobBase(BaseModel):
     latitude: Optional[float] = 23.8103
     longitude: Optional[float] = 90.4125
     is_remote: bool = False
+    district: Optional[str] = None  # Office district; detected from location_name when omitted
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     salary_currency: str = "BDT"
@@ -178,6 +183,7 @@ class JobUpdate(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     is_remote: Optional[bool] = None
+    district: Optional[str] = None
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     required_skills: Optional[List[str]] = None

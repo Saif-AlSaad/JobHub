@@ -181,21 +181,41 @@ def extract_profile_with_fallback(raw_text: str) -> Dict[str, Any]:
         "preferred_location_name": detected_location
     }
 
+_PROFILE_TEXT_FIELDS = ("full_name", "email", "phone", "headline", "preferred_location_name")
+_PROFILE_RECORD_FIELDS = ("education", "experience", "projects", "certifications")
+
+
+def _empty_profile() -> Dict[str, Any]:
+    profile: Dict[str, Any] = {field: "" for field in _PROFILE_TEXT_FIELDS}
+    profile.update({field: [] for field in _PROFILE_RECORD_FIELDS})
+    profile["skills"] = []
+    return profile
+
+
+def _coerce_llm_profile(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Forces LLM output into the same keys and types the rule-based parser returns."""
+    profile = _empty_profile()
+    for field in _PROFILE_TEXT_FIELDS:
+        value = result.get(field)
+        profile[field] = str(value).strip() if value is not None else ""
+    for field in _PROFILE_RECORD_FIELDS:
+        value = result.get(field)
+        profile[field] = [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+    skills = result.get("skills")
+    seen = set()
+    for skill in skills if isinstance(skills, list) else []:
+        if isinstance(skill, str) and skill.strip():
+            normalized = normalize_skill(skill.strip())
+            if normalized.lower() not in seen:
+                seen.add(normalized.lower())
+                profile["skills"].append(normalized)
+    return profile
+
+
 def parse_resume_to_profile(raw_text: str) -> Dict[str, Any]:
     """Extracts structured career profile from resume using LLM with deterministic NLP fallback."""
     if not raw_text or len(raw_text.strip()) < 10:
-        return {
-            "full_name": "",
-            "email": "",
-            "phone": "",
-            "headline": "",
-            "education": [],
-            "skills": [],
-            "experience": [],
-            "projects": [],
-            "certifications": [],
-            "preferred_location_name": ""
-        }
+        return _empty_profile()
 
     # Attempt LLM extraction if client available
     prompt = f"""Extract the career profile details from this resume text into this exact JSON schema:
@@ -220,14 +240,15 @@ def parse_resume_to_profile(raw_text: str) -> Dict[str, Any]:
   "preferred_location_name": "City, Country"
 }}
 
+Only include information that is actually in the resume. Use "" for missing text,
+null for missing numbers and [] for missing lists. Never invent details.
+
 Resume text:
 {raw_text[:4000]}
 """
     llm_result = llm_service.generate_json(prompt, system_instruction="You are an expert ATS and career profile parser.")
     if llm_result and isinstance(llm_result, dict) and "skills" in llm_result:
-        # Normalize extracted skills
-        llm_result["skills"] = [normalize_skill(s) for s in llm_result.get("skills", [])]
-        return llm_result
+        return _coerce_llm_profile(llm_result)
 
     # Fallback to rule-based NLP extraction
     return extract_profile_with_fallback(raw_text)

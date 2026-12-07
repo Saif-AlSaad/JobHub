@@ -27,8 +27,20 @@ class Settings(BaseSettings):
     SUPABASE_RESUMES_BUCKET: str = os.getenv("SUPABASE_RESUMES_BUCKET", "resumes")
     SUPABASE_LOGOS_BUCKET: str = os.getenv("SUPABASE_LOGOS_BUCKET", "company-logos")
     
-    # AI / LLM Keys (Supports Google Gemini or local deterministic fallback)
+    # AI / LLM (Google Gemini by default; "ollama" for a local model; "none" for deterministic logic only)
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER", "gemini")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    GEMINI_FALLBACK_MODEL: str = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")  # Used once if the main model is busy or retired; "" disables
+    OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://localhost:11434")
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "llama3.2")
+    AI_TIMEOUT_SECONDS: int = int(os.getenv("AI_TIMEOUT_SECONDS", "20"))
+    AI_RATE_LIMIT_COOLDOWN_SECONDS: int = int(os.getenv("AI_RATE_LIMIT_COOLDOWN_SECONDS", "60"))
+
+    # Job alerts: seekers scoring within this many points below their minimum match score are
+    # sent to the AI for review; the AI reviews at most this many candidates/jobs per request.
+    JOB_ALERT_AI_MARGIN: float = float(os.getenv("JOB_ALERT_AI_MARGIN", "10"))
+    JOB_ALERT_AI_BATCH_SIZE: int = int(os.getenv("JOB_ALERT_AI_BATCH_SIZE", "20"))
     
     # Matching Engine Weights (Configurable)
     WEIGHT_SEMANTIC: float = 0.40

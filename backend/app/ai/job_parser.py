@@ -3,6 +3,37 @@ from typing import Dict, Any, List
 from app.ai.llm_client import llm_service
 from app.ai.resume_parser import extract_skills_from_text, normalize_skill
 
+def _clean_skill_list(value: Any) -> List[str]:
+    skills, seen = [], set()
+    for skill in value if isinstance(value, list) else []:
+        if isinstance(skill, str) and skill.strip():
+            normalized = normalize_skill(skill.strip())
+            if normalized.lower() not in seen:
+                seen.add(normalized.lower())
+                skills.append(normalized)
+    return skills
+
+
+def _text(value: Any, default: str) -> str:
+    return str(value).strip() if isinstance(value, (str, int, float)) and str(value).strip() else default
+
+
+def _coerce_llm_requirements(result: Dict[str, Any], title: str) -> Dict[str, Any]:
+    """Forces LLM output into the same keys and types the deterministic extractor returns."""
+    responsibilities = result.get("key_responsibilities")
+    return {
+        "title": _text(result.get("title"), title),
+        "required_skills": _clean_skill_list(result.get("required_skills")),
+        "preferred_skills": _clean_skill_list(result.get("preferred_skills")),
+        "experience_level": _text(result.get("experience_level"), "Entry-level / Fresh Graduate"),
+        "education_level": _text(result.get("education_level"), "BSc in Software Engineering or Computer Science"),
+        "job_type": _text(result.get("job_type"), "Full-time"),
+        "key_responsibilities": [str(r).strip() for r in responsibilities if isinstance(r, str) and r.strip()]
+        if isinstance(responsibilities, list) else [],
+        "requirements_summary": _text(result.get("requirements_summary"), ""),
+    }
+
+
 def extract_job_requirements(title: str, description: str, raw_requirements: str = "") -> Dict[str, Any]:
     """
     Extracts structured requirements from raw job title and description.
@@ -27,9 +58,7 @@ Job Posting:
 """
     llm_result = llm_service.generate_json(prompt, system_instruction="You are a senior technical recruiter and talent parsing specialist.")
     if llm_result and isinstance(llm_result, dict) and "required_skills" in llm_result:
-        llm_result["required_skills"] = [normalize_skill(s) for s in llm_result.get("required_skills", [])]
-        llm_result["preferred_skills"] = [normalize_skill(s) for s in llm_result.get("preferred_skills", [])]
-        return llm_result
+        return _coerce_llm_requirements(llm_result, title)
 
     # Deterministic fallback
     all_found = extract_skills_from_text(full_text)

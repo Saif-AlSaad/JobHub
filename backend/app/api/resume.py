@@ -1,6 +1,6 @@
 import os
 import json
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import JobSeekerProfile, NotificationType
@@ -8,7 +8,8 @@ from app.auth.deps import get_current_seeker
 from app.ai.resume_parser import extract_text_from_file, parse_resume_to_profile
 from app.schemas.schemas import ResumeExtractionReview
 from app.services.location_service import get_coordinates_for_location
-from app.services.notification_service import evaluate_matches_for_new_seeker, create_notification
+from app.services.notification_service import create_notification
+from app.services.job_alert_service import refresh_match_records_for_seeker, notify_matching_jobs_for_seeker
 from app.services.storage_service import storage_service
 
 router = APIRouter(prefix="/resume", tags=["AI Resume"])
@@ -127,6 +128,7 @@ async def upload_and_parse_resume(
 @router.post("/confirm-profile")
 def confirm_reviewed_profile(
     profile_data: ResumeExtractionReview,
+    background_tasks: BackgroundTasks,
     seeker: JobSeekerProfile = Depends(get_current_seeker),
     db: Session = Depends(get_db)
 ):
@@ -187,7 +189,10 @@ def confirm_reviewed_profile(
     db.refresh(seeker)
 
     # 5. Automatically compute matches across all active jobs
-    new_matches_count = evaluate_matches_for_new_seeker(db, seeker)
+    new_matches_count = refresh_match_records_for_seeker(db, seeker)
+
+    # Job alerts (area + AI check, no duplicates) run after the response is sent
+    background_tasks.add_task(notify_matching_jobs_for_seeker, seeker.id)
 
     # 6. Create confirmation notification
     create_notification(

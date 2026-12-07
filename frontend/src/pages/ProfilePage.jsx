@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ALL_DISTRICTS, guessDistrict } from '../constants/districts';
 import {
   Upload,
   FileText,
@@ -165,6 +166,7 @@ export default function ProfilePage() {
   const [isDirty, setIsDirty] = useState(false);
   const [newSkill, setNewSkill] = useState('');
   const [showPresets, setShowPresets] = useState(false);
+  const [districtQuery, setDistrictQuery] = useState('');
 
   const updateProfile = (updater) => {
     setProfile((prev) => (typeof updater === 'function' ? updater(prev) : updater));
@@ -257,6 +259,8 @@ export default function ProfilePage() {
               : ['Python', 'FastAPI', 'PostgreSQL', 'React', 'Git', 'SQL', 'Tailwind CSS', 'REST APIs'],
           preferred_location_name: resolveHubValue(data.preferred_location_name, 'Savar'),
           alert_radius_km: data.alert_radius_km || 5,
+          alert_mode: data.alert_mode === 'DISTRICT' ? 'DISTRICT' : 'RADIUS',
+          alert_districts: Array.isArray(data.alert_districts) ? data.alert_districts : [],
           avatar_url: resolvedAvatar,
         });
       }
@@ -465,6 +469,11 @@ export default function ProfilePage() {
           });
         }
       } else {
+        if (profile.alert_mode === 'DISTRICT' && !(profile.alert_districts || []).length) {
+          alert('Please choose at least one district for your job alerts, or switch back to Range.');
+          setSaving(false);
+          return;
+        }
         const primaryEducation = {
           university: profile.university,
           degree: profile.degree,
@@ -477,6 +486,8 @@ export default function ProfilePage() {
           phone: profile.phone || '',
           preferred_location_name: profile.preferred_location_name,
           alert_radius_km: Number(profile.alert_radius_km || 10),
+          alert_mode: profile.alert_mode === 'DISTRICT' ? 'DISTRICT' : 'RADIUS',
+          alert_districts: profile.alert_districts || [],
           min_match_score: Number(profile.min_match_score || 70),
           preferred_job_types: profile.preferred_job_types || [],
           preferred_roles: profile.preferred_roles || [],
@@ -718,7 +729,9 @@ export default function ProfilePage() {
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFEDD5] text-[#C2410C] border border-[#FED7AA] text-xs font-semibold">
                       <MapPin className="w-3.5 h-3.5" />
-                      {profile.preferred_location_name || 'Savar'} • {profile.alert_radius_km || 5} km Hub
+                      {profile.alert_mode === 'DISTRICT' && (profile.alert_districts || []).length > 0
+                        ? `Alerts in ${profile.alert_districts.join(', ')}`
+                        : `${profile.preferred_location_name || 'Savar'} • ${profile.alert_radius_km || 5} km Hub`}
                     </span>
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF8F5] text-[#78716C] border border-[#E7E5E4] text-xs font-medium">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -1424,6 +1437,119 @@ export default function ProfilePage() {
               </select>
             </div>
 
+            {!isRecruiter && (
+              <div className="space-y-1.5">
+                <span id="alert-area-label" className="block text-xs font-bold text-[#1C1917]">Job Alert Area</span>
+                <div role="radiogroup" aria-labelledby="alert-area-label" className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F3EFEA] border border-[#E7E5E4]/80">
+                  {[
+                    { value: 'RADIUS', label: 'Range' },
+                    { value: 'DISTRICT', label: 'District' },
+                  ].map((opt) => {
+                    const active = (profile.alert_mode || 'RADIUS') === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() =>
+                          updateProfile({
+                            ...profile,
+                            alert_mode: opt.value,
+                            // First switch to District: start with the district of the selected hub
+                            alert_districts:
+                              opt.value === 'DISTRICT' && !(profile.alert_districts || []).length
+                                ? [guessDistrict(profile.preferred_location_name) || 'Dhaka']
+                                : profile.alert_districts || [],
+                          })
+                        }
+                        className={`py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          active ? 'bg-[#0F766E] text-white shadow-xs' : 'text-[#78716C] hover:text-[#1C1917] hover:bg-white/50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!isRecruiter && profile.alert_mode === 'DISTRICT' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="district-search" className="font-bold text-[#1C1917]">Districts you can work in</label>
+                  <span className="font-bold text-[#0F766E]">{(profile.alert_districts || []).length} selected</span>
+                </div>
+                {(profile.alert_districts || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {profile.alert_districts.map((d) => (
+                      <span
+                        key={d}
+                        className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-[#CCFBF1] text-[#0F766E] border border-[#99F6E4] text-xs font-semibold"
+                      >
+                        {d}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${d}`}
+                          onClick={() =>
+                            updateProfile({ ...profile, alert_districts: profile.alert_districts.filter((x) => x !== d) })
+                          }
+                          className="p-0.5 rounded-full hover:bg-white/70 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <input
+                  id="district-search"
+                  type="text"
+                  value={districtQuery}
+                  onChange={(e) => setDistrictQuery(e.target.value)}
+                  placeholder="Search districts, e.g. Gazipur"
+                  autoComplete="off"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7E5E4] bg-[#FAF8F5]/80 hover:bg-white focus:bg-white text-xs font-semibold text-[#1C1917] focus:outline-none focus:ring-4 focus:border-[#0F766E] focus:ring-[#0F766E]/10 transition-all"
+                />
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-[#E7E5E4] divide-y divide-[#F3EFEA]">
+                  {(() => {
+                    const selected = profile.alert_districts || [];
+                    const q = districtQuery.trim().toLowerCase();
+                    const options = ALL_DISTRICTS.filter((d) => !selected.includes(d) && (!q || d.toLowerCase().includes(q)));
+                    if (!options.length) {
+                      return <p className="px-3 py-2 text-[11px] text-[#78716C]">No more districts match.</p>;
+                    }
+                    return options.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          updateProfile({ ...profile, alert_districts: [...selected, d] });
+                          setDistrictQuery('');
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 text-left text-xs font-semibold text-[#1C1917] hover:bg-[#F0FDFA] cursor-pointer"
+                      >
+                        {d}
+                        <Plus className="w-3.5 h-3.5 text-[#0F766E]" />
+                      </button>
+                    ));
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {!isRecruiter && (
+              <p className="text-[11px] text-[#0F766E] font-semibold leading-relaxed" aria-live="polite">
+                {profile.alert_mode === 'DISTRICT'
+                  ? (profile.alert_districts || []).length
+                    ? `Alerts for matching jobs anywhere in ${profile.alert_districts.join(', ')}.`
+                    : 'Choose at least one district to get job alerts.'
+                  : `Alerts for matching jobs within ${profile.alert_radius_km || 10} km of your hub.`}
+              </p>
+            )}
+
+            {(isRecruiter || profile.alert_mode !== 'DISTRICT') && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[#1C1917]">
@@ -1452,6 +1578,7 @@ export default function ProfilePage() {
                 ))}
               </div>
             </div>
+            )}
 
             <div className="p-3.5 bg-[#FAF8F5] border border-[#E7E5E4] rounded-xl text-xs space-y-1">
               <div className="flex items-center gap-1.5 text-[#1C1917] font-bold">

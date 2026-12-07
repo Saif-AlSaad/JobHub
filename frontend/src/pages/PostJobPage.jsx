@@ -4,6 +4,7 @@ import { Sparkles, X, Send, Eye, Wand2 } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import JobCard from '../components/JobCard';
+import { DISTRICTS_BY_DIVISION, guessDistrict, withDistrict } from '../constants/districts';
 
 export default function PostJobPage() {
   const { user } = useAuth();
@@ -15,7 +16,9 @@ export default function PostJobPage() {
     requirements: '',
     responsibilities: '',
     job_type: 'Internship',
-    location_name: 'Savar, Dhaka',
+    location_name: 'Savar',
+    // Office district: defaults to the company's district
+    district: guessDistrict(user?.profile?.company?.location_name) || 'Dhaka',
     is_remote: false,
     salary_min: 25000,
     salary_max: 35000,
@@ -88,6 +91,7 @@ export default function PostJobPage() {
       title: tpl.title,
       job_type: tpl.job_type,
       location_name: tpl.location_name,
+      district: guessDistrict(tpl.location_name) || prev.district,
       salary_min: tpl.salary_min,
       salary_max: tpl.salary_max,
       description: tpl.description,
@@ -155,9 +159,14 @@ export default function PostJobPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!form.district) {
+      alert('Please choose the office district.');
+      return;
+    }
     setSubmitting(true);
     try {
-      await api.post('/jobs/', form);
+      // The office district is sent separately and also kept in the location text shown on job cards
+      await api.post('/jobs/', { ...form, location_name: withDistrict(form.location_name, form.district) });
       alert('Job published successfully! AI candidate matching and alerts have been scheduled.');
       navigate('/');
     } catch (err) {
@@ -173,7 +182,7 @@ export default function PostJobPage() {
     title: form.title || 'Job Title Preview',
     company: { name: user?.company_name || 'Your Company' },
     job_type: form.job_type,
-    location_name: form.location_name,
+    location_name: withDistrict(form.location_name, form.district),
     is_remote: form.is_remote,
     salary_min: form.salary_min,
     salary_max: form.salary_max,
@@ -307,15 +316,23 @@ export default function PostJobPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#78716C] mb-1">Hub Location</label>
-                  <input
-                    type="text"
+                  <label htmlFor="job-district" className="block text-xs font-semibold text-[#78716C] mb-1">Office District</label>
+                  <select
+                    id="job-district"
                     required
-                    value={form.location_name}
-                    onChange={(e) => setForm({ ...form, location_name: e.target.value })}
-                    placeholder="e.g. Savar, Banani, Mohakhali"
+                    value={form.district}
+                    onChange={(e) => setForm({ ...form, district: e.target.value })}
                     className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#E7E5E4] bg-[#FAF8F5] font-semibold text-[#1C1917] focus:outline-none focus:border-[#0F766E]"
-                  />
+                  >
+                    <option value="" disabled>Choose district</option>
+                    {Object.entries(DISTRICTS_BY_DIVISION).map(([division, districts]) => (
+                      <optgroup key={division} label={`${division} Division`}>
+                        {districts.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="flex flex-col justify-end">
@@ -329,6 +346,22 @@ export default function PostJobPage() {
                     <span>Remote-Friendly</span>
                   </label>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="job-office-area" className="block text-xs font-semibold text-[#78716C] mb-1">Office Area / Address</label>
+                <input
+                  id="job-office-area"
+                  type="text"
+                  required
+                  value={form.location_name}
+                  onChange={(e) => setForm({ ...form, location_name: e.target.value })}
+                  placeholder="e.g. Mirpur 10, Banani Road 11, Agrabad"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#E7E5E4] bg-[#FAF8F5] font-semibold text-[#1C1917] focus:outline-none focus:border-[#0F766E]"
+                />
+                <p className="mt-1 text-[11px] text-[#78716C]">
+                  Job seekers are alerted when this office is inside their alert range or one of their chosen districts{form.is_remote ? ', even for remote-friendly roles' : ''}.
+                </p>
               </div>
 
               <div>
@@ -522,7 +555,7 @@ export default function PostJobPage() {
               </div>
               <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 text-xs">
                 <p className="font-bold text-stone-900 line-clamp-1">{form.title || 'Untitled Role'}</p>
-                <p className="text-stone-500 mt-0.5">{form.location_name} • {form.job_type}</p>
+                <p className="text-stone-500 mt-0.5">{withDistrict(form.location_name, form.district)} • {form.job_type}</p>
                 <div className="mt-2 flex gap-1 flex-wrap">
                   {form.required_skills.slice(0, 3).map(s => (
                     <span key={s} className="px-2 py-0.5 rounded-full text-[10px] bg-[#CCFBF1] text-[#0F766E] font-semibold">{s}</span>
@@ -543,7 +576,7 @@ export default function PostJobPage() {
               </button>
 
               <p className="text-[11px] text-[#78716C] text-center">
-                Instant alerts will be dispatched to students with ≥ 70% match within the alert radius.
+                Alerts go to job seekers whose profile matches this role and whose alert range or chosen districts include this office.
               </p>
             </div>
 
