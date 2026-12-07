@@ -1,5 +1,6 @@
 """Phase 1 of district-based job alerts: district data, new columns and API fields."""
 import json
+import re
 import pytest
 from starlette.testclient import TestClient
 
@@ -267,3 +268,20 @@ def test_backfill_fills_missing_districts(accounts):
 
     backfill_job_districts()
     assert _job_row(job_id).district == "Khulna"
+
+
+def test_frontend_district_list_matches_backend():
+    """frontend/src/constants/districts.js must list exactly the backend's 64 districts."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "constants", "districts.js")
+    if not os.path.exists(path):
+        pytest.skip("frontend not checked out")
+    with open(path, encoding="utf-8") as fh:
+        source = fh.read()
+    block = source.split("DISTRICTS_BY_DIVISION = {", 1)[1].split("};", 1)[0]
+    names = []
+    for line in block.splitlines():
+        if ":" in line and "[" in line:
+            names += re.findall(r"""'([^']*)'|"([^"]*)\"""", line.split("[", 1)[1])
+    frontend = sorted(a or b for a, b in names)
+    assert frontend == sorted(BD_DISTRICTS)

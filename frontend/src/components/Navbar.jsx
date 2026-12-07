@@ -91,6 +91,8 @@ export default function Navbar() {
   const isIncompleteRecruiter = role === 'RECRUITER' && !isProfileComplete;
   const currentHub = user?.profile?.location_name || 'Savar Smart City';
   const currentRadius = user?.profile?.alert_radius_km || 5;
+  const alertDistricts = Array.isArray(user?.profile?.alert_districts) ? user.profile.alert_districts : [];
+  const districtAlerts = user?.profile?.alert_mode === 'DISTRICT' && alertDistricts.length > 0;
 
   return (
     <header className="sticky top-0 z-40 bg-[#FAF8F5]/90 backdrop-blur-md text-[#1C1917] border-b border-[#E7E5E4] shadow-[0_2px_6px_rgba(28,25,23,0.03)] transition-colors">
@@ -170,7 +172,11 @@ export default function Navbar() {
               title="Click to adjust placement location & radius"
             >
               <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
-              <span>Hub: <span className="font-semibold text-[#1C1917]">{currentHub}</span> · <span className="n font-semibold text-[#0F766E]">{currentRadius} km</span></span>
+              {districtAlerts ? (
+                <span>Alerts: <span className="font-semibold text-[#1C1917]">{alertDistricts.length > 2 ? `${alertDistricts.slice(0, 2).join(', ')} +${alertDistricts.length - 2}` : alertDistricts.join(', ')}</span></span>
+              ) : (
+                <span>Hub: <span className="font-semibold text-[#1C1917]">{currentHub}</span> · <span className="n font-semibold text-[#0F766E]">{currentRadius} km</span></span>
+              )}
             </Link>
           )}
 

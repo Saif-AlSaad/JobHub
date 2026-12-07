@@ -450,6 +450,17 @@ JobHub does not rely on simple keyword search. It calculates an explainable **Hy
 - **WebSocket Live Messaging**: Low-latency direct messaging between recruiters and candidates tied to specific job applications.
 - **Instant Alerts**: Receive real-time push notifications for interview requests, application status updates, and high-match job opportunities.
 
+### 7. 📍 AI Job Alerts by Range or District
+Job seekers only get alerts for jobs inside the area they can work in, and only when the job fits their profile.
+- **Alert area** (Profile → *Placement Hub & Radius*):
+  - **Range**: jobs whose office is within 2 / 5 / 10 / 20 km of the seeker's hub.
+  - **District**: jobs whose office is in one of the districts the seeker picked (all 64 Bangladesh districts). Remote jobs follow the same rule, using the office location.
+- **Office location**: recruiters choose the office **district** and type the **area / address** on *Post Job*; the area sets the office coordinates when it is a known area, otherwise the district headquarters is used.
+- **Fit check**: seekers in the area whose match score is within `JOB_ALERT_AI_MARGIN` points of their *Minimum Match Alert Threshold* are reviewed by Gemini in batches, and the AI's one-line reason is shown in the alert. Without an AI key (or when the AI is unavailable or rate-limited) the match score must reach the threshold.
+- **When**: on posting a job, after confirming a profile from a resume, and when a seeker changes their alert area, threshold or profile details.
+- **Rules**: one alert per job per seeker, no alerts when *In-App Real-Time Alerts* is switched off, in-app only (no email). The AI receives career details only, never names, emails or phone numbers.
+- **Code**: `backend/app/services/job_alert_service.py` (alert engine), `backend/app/services/location_service.py` (districts), `frontend/src/constants/districts.js` (district list, kept identical to the backend by a test).
+
 ---
 
 ## 🛠️ Tech Stack & Architecture
@@ -515,7 +526,15 @@ Environment variables can be customized in `.env` (or `backend/.env`):
 | `SUPABASE_LOGOS_BUCKET` | `"company-logos"` | Supabase Storage bucket for recruiter brand logos |
 | `JWT_SECRET` | `super-secret-key-job-hub-prototype-2026-secure-jwt` | Secret key for signing local demo JWT tokens |
 | `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin for web client |
-| `GEMINI_API_KEY` | `""` | Optional Google Gemini API key for advanced AI features |
+| `AI_PROVIDER` | `gemini` | `gemini`, `ollama` (local model) or `none` (rule-based logic only) |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key (free at https://aistudio.google.com/apikey). Without it every AI feature uses the rule-based fallback |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model used for resume parsing, job extraction and job alerts |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash` | Tried once when the main model is overloaded or retired; empty disables it |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | `http://localhost:11434` / `llama3.2` | Used only when `AI_PROVIDER=ollama` |
+| `AI_TIMEOUT_SECONDS` | `20` | Maximum wait for one AI request |
+| `AI_RATE_LIMIT_COOLDOWN_SECONDS` | `60` | After an AI rate-limit response, skip AI calls for this long |
+| `JOB_ALERT_AI_MARGIN` | `10` | Seekers scoring up to this many points below their threshold are sent to the AI for review |
+| `JOB_ALERT_AI_BATCH_SIZE` | `20` | Candidates (or jobs) reviewed per AI request |
 | `WEIGHT_SEMANTIC`| `0.40` | AI match weight for TF-IDF semantic description similarity |
 | `WEIGHT_SKILL` | `0.30` | AI match weight for required & preferred skills overlap |
 | `WEIGHT_EXP_EDU` | `0.15` | AI match weight for education and experience level |

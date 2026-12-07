@@ -18,18 +18,22 @@ class FakeModels:
     def __init__(self, outputs):
         self.outputs = list(outputs)
         self.calls = 0
+        self.models = []
 
     def generate_content(self, model, contents, config=None):
         self.calls += 1
+        self.models.append(model)
         out = self.outputs.pop(0)
         if isinstance(out, Exception):
             raise out
         return pytypes.SimpleNamespace(text=out)
 
 
-def make_gemini_service(monkeypatch, outputs):
+def make_gemini_service(monkeypatch, outputs, fallback=""):
     monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "main-model")
+    monkeypatch.setattr(settings, "GEMINI_FALLBACK_MODEL", fallback)
     service = LLMService()
     service.client = pytypes.SimpleNamespace(models=FakeModels(outputs))
     return service
@@ -87,10 +91,40 @@ def test_gemini_invalid_json_returns_none(monkeypatch):
 
 
 def test_gemini_error_returns_none_without_cooldown(monkeypatch):
-    service = make_gemini_service(monkeypatch, [FakeAPIError(500), '{"ok": true}'])
+    service = make_gemini_service(monkeypatch, [FakeAPIError(400), '{"ok": true}'])
     assert service.generate_json("p") is None
     assert service.is_available is True
     assert service.generate_json("p") == {"ok": True}
+
+
+@pytest.mark.parametrize("code", [503, 500, 504, 404])
+def test_busy_or_retired_model_retries_with_fallback(monkeypatch, code):
+    service = make_gemini_service(monkeypatch, [FakeAPIError(code), '{"ok": true}'], fallback="backup-model")
+    assert service.generate_json("p") == {"ok": True}
+    assert service.client.models.models == ["main-model", "backup-model"]
+
+
+def test_fallback_failure_returns_none(monkeypatch):
+    service = make_gemini_service(monkeypatch, [FakeAPIError(503), FakeAPIError(503)], fallback="backup-model")
+    assert service.generate_json("p") is None
+    assert service.client.models.calls == 2
+    assert service.is_available is True
+
+
+def test_no_fallback_for_other_errors(monkeypatch):
+    for code in (400, 403, 429):
+        service = make_gemini_service(monkeypatch, [FakeAPIError(code), '{"ok": true}'], fallback="backup-model")
+        assert service.generate_json("p") is None
+        assert service.client.models.models == ["main-model"]
+
+
+def test_fallback_disabled_or_same_model(monkeypatch):
+    service = make_gemini_service(monkeypatch, [FakeAPIError(503), '{"ok": true}'], fallback="")
+    assert service.generate_json("p") is None
+    assert service.client.models.calls == 1
+    service = make_gemini_service(monkeypatch, [FakeAPIError(503), '{"ok": true}'], fallback="main-model")
+    assert service.generate_json("p") is None
+    assert service.client.models.calls == 1
 
 
 def test_rate_limit_pauses_calls(monkeypatch):

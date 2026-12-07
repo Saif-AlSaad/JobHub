@@ -8,6 +8,14 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_PROVIDERS = ("gemini", "ollama", "none")
 
+# Model retired (404) or temporarily overloaded (500/503/504): worth one try on the fallback model.
+RETRY_WITH_FALLBACK_CODES = (404, 500, 503, 504)
+
+
+def _error_code(error: Exception) -> Optional[int]:
+    """HTTP status of a Gemini (error.code) or httpx (error.response.status_code) error, if any."""
+    return getattr(error, "code", None) or getattr(getattr(error, "response", None), "status_code", None)
+
 
 def _parse_json_text(raw_text: str) -> Optional[Any]:
     """Parses model output as JSON, tolerating a surrounding markdown code fence."""
@@ -104,16 +112,24 @@ class LLMService:
     # -- Providers -----------------------------------------------------------
 
     def _generate_gemini(self, full_prompt: str) -> str:
+        """Tries the main model, then the fallback model once if the main one is overloaded or retired."""
         from google.genai import types
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=full_prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.2,
-            ),
-        )
-        return response.text or ""
+        config = types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2)
+        models = [self.model]
+        fallback = (settings.GEMINI_FALLBACK_MODEL or "").strip()
+        if fallback and fallback != self.model:
+            models.append(fallback)
+
+        for index, model in enumerate(models):
+            try:
+                response = self.client.models.generate_content(model=model, contents=full_prompt, config=config)
+                return response.text or ""
+            except Exception as e:
+                is_last = index == len(models) - 1
+                if is_last or _error_code(e) not in RETRY_WITH_FALLBACK_CODES:
+                    raise
+                logger.warning(f"Gemini model '{model}' failed ({_error_code(e)}); retrying with '{models[index + 1]}'.")
+        return ""
 
     def _generate_ollama(self, full_prompt: str) -> str:
         import httpx
@@ -134,8 +150,7 @@ class LLMService:
     # -- Errors --------------------------------------------------------------
 
     def _handle_error(self, error: Exception) -> None:
-        code = getattr(error, "code", None) or getattr(getattr(error, "response", None), "status_code", None)
-        if code == 429:
+        if _error_code(error) == 429:
             self._cooldown_until = time.monotonic() + settings.AI_RATE_LIMIT_COOLDOWN_SECONDS
             logger.warning(
                 f"LLM rate limit reached ({self.provider}). Pausing AI calls for "
