@@ -9,7 +9,7 @@ from app.auth.deps import get_current_user, get_optional_current_user, get_curre
 from app.schemas.schemas import JobCreate, JobUpdate, JobResponse
 from app.ai.job_parser import extract_job_requirements
 from app.services.matching_service import compute_hybrid_match
-from app.services.notification_service import evaluate_and_notify_seekers_for_new_job
+from app.services.job_alert_service import notify_seekers_for_job
 from app.services.location_service import (
     get_coordinates_for_location, normalize_district, detect_district, resolve_office_coordinates
 )
@@ -91,7 +91,8 @@ def create_job(
 
     # Core Differentiator: Evaluate eligible seekers and generate alerts
     # Executed via BackgroundTasks for snappy recruiter response with isolated DB session
-    background_tasks.add_task(evaluate_and_notify_seekers_for_new_job, job.id)
+    # Alerts go only to seekers whose alert area (range or districts) includes this office
+    background_tasks.add_task(notify_seekers_for_job, job.id)
 
     return {
         "status": "success",

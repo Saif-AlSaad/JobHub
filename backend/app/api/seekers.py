@@ -1,5 +1,5 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
 from app.database import get_db
@@ -8,8 +8,18 @@ from app.auth.deps import get_current_seeker
 from app.schemas.schemas import JobSeekerProfileUpdate
 from app.services.matching_service import compute_hybrid_match, get_skill_roadmap
 from app.services.location_service import get_coordinates_for_location, normalize_district_list
+from app.services.job_alert_service import notify_matching_jobs_for_seeker
 
 ALERT_MODES = {"RADIUS", "DISTRICT"}
+
+
+def _alert_relevant_state(seeker: JobSeekerProfile) -> tuple:
+    """Profile fields that change which jobs a seeker should be alerted about."""
+    return (
+        seeker.alert_mode, seeker.alert_districts, seeker.alert_radius_km, seeker.min_match_score,
+        seeker.preferred_latitude, seeker.preferred_longitude, seeker.skills, seeker.headline,
+        seeker.education, seeker.experience, seeker.projects, seeker.preferred_job_types,
+    )
 
 router = APIRouter(prefix="/seekers", tags=["Job Seekers"])
 
@@ -44,6 +54,7 @@ def get_profile(seeker: JobSeekerProfile = Depends(get_current_seeker)):
 @router.put("/profile")
 def update_profile(
     update_data: JobSeekerProfileUpdate,
+    background_tasks: BackgroundTasks,
     seeker: JobSeekerProfile = Depends(get_current_seeker),
     db: Session = Depends(get_db)
 ):
@@ -58,6 +69,8 @@ def update_profile(
         new_alert_districts, unknown = normalize_district_list(update_data.alert_districts)
         if unknown:
             raise HTTPException(status_code=400, detail=f"Unknown district(s): {', '.join(unknown)}")
+
+    state_before = _alert_relevant_state(seeker)
 
     if update_data.full_name is not None:
         seeker.full_name = update_data.full_name
@@ -99,6 +112,11 @@ def update_profile(
         
     db.commit()
     db.refresh(seeker)
+
+    # New alert area or profile details may reveal matching jobs: check them after responding
+    if _alert_relevant_state(seeker) != state_before:
+        background_tasks.add_task(notify_matching_jobs_for_seeker, seeker.id)
+
     return {"status": "success", "message": "Profile updated successfully"}
 
 @router.get("/dashboard-summary")

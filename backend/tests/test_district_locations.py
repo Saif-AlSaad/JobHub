@@ -5,7 +5,7 @@ from starlette.testclient import TestClient
 
 from app.main import app
 from app.database import SessionLocal, backfill_job_districts
-from app.models.models import User, UserRole, JobSeekerProfile, RecruiterProfile, Company, Job
+from app.models.models import User, UserRole, JobSeekerProfile, RecruiterProfile, Company, Job, Notification
 from app.auth.security import create_access_token, hash_password
 from app.services.location_service import (
     BD_DISTRICTS, list_districts, normalize_district, normalize_district_list,
@@ -132,6 +132,10 @@ def accounts():
     db = SessionLocal()
     try:
         if created_job_ids:
+            # Posting a job sends alerts to any matching seeker in the database: remove those too
+            db.query(Notification).filter(
+                Notification.link.in_([f"/jobs/{job_id}" for job_id in created_job_ids])
+            ).delete(synchronize_session=False)
             db.query(Job).filter(Job.id.in_(created_job_ids)).delete(synchronize_session=False)
             db.commit()
     finally:
