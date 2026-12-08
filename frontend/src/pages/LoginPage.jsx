@@ -11,7 +11,6 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
-  CheckCircle2,
   Briefcase,
   Users,
   TrendingUp,
@@ -23,7 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { warmUpBackend } from '../services/api';
 
 export default function LoginPage() {
-  const { login, demoLogin } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -42,13 +41,11 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState('');
-  const [prefilled, setPrefilled] = useState(false);
 
   const selectRole = (role) => {
     setError('');
     setEmail('');
     setPassword('');
-    setPrefilled(false);
     setSearchParams({ role });
   };
 
@@ -56,7 +53,6 @@ export default function LoginPage() {
     setError('');
     setEmail('');
     setPassword('');
-    setPrefilled(false);
     setSearchParams({});
   };
 
@@ -76,26 +72,6 @@ export default function LoginPage() {
       setWakingServer(false);
       setLoading(false);
     }
-  };
-
-  const handleDemo = async (roleType) => {
-    setLoading(true);
-    setError('');
-    try {
-      await demoLogin(roleType);
-      navigate('/');
-    } catch (err) {
-      setError(err.message || 'Failed to initialize demo persona.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const prefill = (demoEmail, demoPass) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setPrefilled(true);
-    setTimeout(() => setPrefilled(false), 2200);
   };
 
   return (
@@ -183,8 +159,8 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              {/* Action Button & Demo Hint */}
-              <div className="pt-8 relative z-10 space-y-2.5">
+              {/* Action Button */}
+              <div className="pt-8 relative z-10">
                 <button
                   type="button"
                   className="w-full py-3.5 px-5 rounded-2xl bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold transition-all shadow-md shadow-teal-900/20 flex items-center justify-between group-hover:shadow-teal-900/30"
@@ -194,11 +170,6 @@ export default function LoginPage() {
                     <ArrowRight className="w-4 h-4 text-white" />
                   </div>
                 </button>
-                <div className="text-center">
-                  <span className="text-[11px] text-[#78716C] font-medium">
-                    1-Click Login: <strong className="text-[#1C1917] font-semibold">Sarah Rahman</strong> (DIU Graduate)
-                  </span>
-                </div>
               </div>
             </div>
 
@@ -254,8 +225,8 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              {/* Action Button & Demo Hint */}
-              <div className="pt-8 relative z-10 space-y-2.5">
+              {/* Action Button */}
+              <div className="pt-8 relative z-10">
                 <button
                   type="button"
                   className="w-full py-3.5 px-5 rounded-2xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold transition-all shadow-md shadow-orange-500/25 flex items-center justify-between group-hover:shadow-orange-500/40"
@@ -265,11 +236,6 @@ export default function LoginPage() {
                     <ArrowRight className="w-4 h-4 text-white" />
                   </div>
                 </button>
-                <div className="text-center">
-                  <span className="text-[11px] text-[#78716C] font-medium">
-                    1-Click Login: <strong className="text-[#1C1917] font-semibold">TechNova Labs</strong> (Sabrina Rahman)
-                  </span>
-                </div>
               </div>
             </div>
 
@@ -369,26 +335,7 @@ export default function LoginPage() {
           {/* Form */}
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#1C1917]">Student Email Address</label>
-                <button
-                  type="button"
-                  onClick={() => prefill('sarah.rahman@jobhub.io', 'password123')}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F766E] hover:text-[#115E59] bg-[#CCFBF1]/50 hover:bg-[#CCFBF1] px-2 py-0.5 rounded-md transition-all active:scale-95"
-                >
-                  {prefilled ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span className="text-emerald-700">Credentials filled!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3 h-3 text-[#0F766E]" />
-                      <span>Fill credentials</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              <label className="block text-xs font-bold text-[#1C1917]">Student Email Address</label>
               <div className="relative group">
                 <Mail className="w-4 h-4 text-[#78716C] group-focus-within:text-[#0F766E] absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
                 <input
@@ -396,17 +343,14 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="sarah.rahman@jobhub.io"
+                  placeholder="name@university.edu.bd"
                   className="w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-[13px] font-medium text-[#1C1917] bg-[#FAF8F5]/80 hover:bg-white focus:bg-white rounded-xl border border-[#E7E5E4] hover:border-[#78716C]/40 focus:border-[#0F766E] focus:outline-none focus:ring-4 focus:ring-[#0F766E]/10 transition-all duration-200 placeholder:text-[#78716C]/60"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#1C1917]">Password</label>
-                <span className="text-[11px] text-[#78716C] font-normal">Default: <code className="bg-[#F3EFEA] px-1.5 py-0.5 rounded text-[#1C1917] font-semibold text-[11px]">password123</code></span>
-              </div>
+              <label className="block text-xs font-bold text-[#1C1917]">Password</label>
               <div className="relative group">
                 <Lock className="w-4 h-4 text-[#78716C] group-focus-within:text-[#0F766E] absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
                 <input
@@ -427,7 +371,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Remember Me & Help */}
+            {/* Remember Me */}
             <div className="flex items-center justify-between text-xs pt-0.5">
               <label className="flex items-center gap-2 text-[#78716C] hover:text-[#1C1917] font-medium cursor-pointer select-none transition-colors">
                 <input
@@ -438,13 +382,6 @@ export default function LoginPage() {
                 />
                 <span>Remember me for 30 days</span>
               </label>
-              <button
-                type="button"
-                onClick={() => prefill('sarah.rahman@jobhub.io', 'password123')}
-                className="text-[11px] text-[#78716C] hover:text-[#0F766E] font-medium transition-colors"
-              >
-                Reset fields
-              </button>
             </div>
 
             <button
@@ -545,26 +482,7 @@ export default function LoginPage() {
           {/* Form */}
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#1C1917]">Corporate Work Email</label>
-                <button
-                  type="button"
-                  onClick={() => prefill('recruiter@technova.io', 'password123')}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#F97316] hover:text-[#EA580C] bg-[#FFEDD5]/50 hover:bg-[#FFEDD5] px-2 py-0.5 rounded-md transition-all active:scale-95"
-                >
-                  {prefilled ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span className="text-emerald-700">Credentials filled!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3 h-3 text-[#F97316]" />
-                      <span>Fill credentials</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              <label className="block text-xs font-bold text-[#1C1917]">Corporate Work Email</label>
               <div className="relative group">
                 <Mail className="w-4 h-4 text-[#78716C] group-focus-within:text-[#F97316] absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
                 <input
@@ -572,17 +490,14 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="recruiter@technova.io"
+                  placeholder="name@company.com"
                   className="w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-[13px] font-medium text-[#1C1917] bg-[#FAF8F5]/80 hover:bg-white focus:bg-white rounded-xl border border-[#E7E5E4] hover:border-[#78716C]/40 focus:border-[#F97316] focus:outline-none focus:ring-4 focus:ring-[#F97316]/10 transition-all duration-200 placeholder:text-[#78716C]/60"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#1C1917]">Password</label>
-                <span className="text-[11px] text-[#78716C] font-normal">Default: <code className="bg-[#F3EFEA] px-1.5 py-0.5 rounded text-[#1C1917] font-semibold text-[11px]">password123</code></span>
-              </div>
+              <label className="block text-xs font-bold text-[#1C1917]">Password</label>
               <div className="relative group">
                 <Lock className="w-4 h-4 text-[#78716C] group-focus-within:text-[#F97316] absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
                 <input
@@ -603,7 +518,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Remember Me & Help */}
+            {/* Remember Me */}
             <div className="flex items-center justify-between text-xs pt-0.5">
               <label className="flex items-center gap-2 text-[#78716C] hover:text-[#1C1917] font-medium cursor-pointer select-none transition-colors">
                 <input
@@ -614,13 +529,6 @@ export default function LoginPage() {
                 />
                 <span>Remember me for 30 days</span>
               </label>
-              <button
-                type="button"
-                onClick={() => prefill('recruiter@technova.io', 'password123')}
-                className="text-[11px] text-[#78716C] hover:text-[#F97316] font-medium transition-colors"
-              >
-                Reset fields
-              </button>
             </div>
 
             <button
