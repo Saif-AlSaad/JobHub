@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Send, MessageSquare, Briefcase, Sparkles } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import EmptyState from '../components/EmptyState';
@@ -12,11 +12,18 @@ export default function MessagesPage() {
   const [searchParams] = useSearchParams();
   const requestedConvId = searchParams.get('conversation_id');
 
-  const [conversations, setConversations] = useState([]);
-  const [activeConv, setActiveConv] = useState(null);
+  const initialConvs = getCachedSnapshot('/chat/conversations');
+  const [conversations, setConversations] = useState(initialConvs || []);
+  const [activeConv, setActiveConv] = useState(() => {
+    if (!initialConvs?.length) return null;
+    if (requestedConvId) {
+      return initialConvs.find((c) => c.id === Number(requestedConvId)) || initialConvs[0];
+    }
+    return initialConvs[0];
+  });
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialConvs);
   const [sending, setSending] = useState(false);
   const [isNearBottom, setIsNearBottom] = useState(true);
 
@@ -55,8 +62,7 @@ export default function MessagesPage() {
 
   const fetchConversations = async () => {
     try {
-      const res = await api.get('/chat/conversations');
-      const convList = res.data;
+      const convList = await cachedGet('/chat/conversations');
       setConversations(convList);
 
       if (convList.length > 0) {
@@ -113,7 +119,11 @@ export default function MessagesPage() {
       isNearBottomRef.current = true;
       setIsNearBottom(true);
       fetchMessages(activeConv.id);
-      const interval = setInterval(() => fetchMessages(activeConv.id), 5000);
+      const interval = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          fetchMessages(activeConv.id);
+        }
+      }, 6000);
       return () => clearInterval(interval);
     }
   }, [activeConv?.id]);

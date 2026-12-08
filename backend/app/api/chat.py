@@ -1,7 +1,8 @@
 import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.models import Conversation, Message, User, UserRole, JobSeekerProfile, RecruiterProfile, Job, NotificationType
 from app.auth.deps import get_current_user
@@ -20,27 +21,55 @@ def get_conversations(
     Returns active conversations for current user with job title, company,
     and applicant context.
     """
+    base_q = db.query(Conversation).options(
+        joinedload(Conversation.seeker),
+        joinedload(Conversation.recruiter).joinedload(RecruiterProfile.company),
+        joinedload(Conversation.job).joinedload(Job.company),
+    )
+
     if current_user.role == UserRole.JOB_SEEKER:
         seeker = current_user.seeker_profile
         if not seeker:
             return []
-        convs = db.query(Conversation).filter(Conversation.seeker_id == seeker.id).order_by(Conversation.updated_at.desc()).all()
+        convs = base_q.filter(Conversation.seeker_id == seeker.id).order_by(Conversation.updated_at.desc()).all()
     elif current_user.role == UserRole.RECRUITER:
         recruiter = current_user.recruiter_profile
         if not recruiter:
             return []
-        convs = db.query(Conversation).filter(Conversation.recruiter_id == recruiter.id).order_by(Conversation.updated_at.desc()).all()
+        convs = base_q.filter(Conversation.recruiter_id == recruiter.id).order_by(Conversation.updated_at.desc()).all()
     else:
-        convs = db.query(Conversation).order_by(Conversation.updated_at.desc()).all()
+        convs = base_q.order_by(Conversation.updated_at.desc()).all()
+
+    if not convs:
+        return []
+
+    conv_ids = [c.id for c in convs]
+
+    # Bulk-fetch unread counts and latest messages in 2 queries instead of 2*N queries
+    unread_rows = (
+        db.query(Message.conversation_id, func.count(Message.id))
+        .filter(
+            Message.conversation_id.in_(conv_ids),
+            Message.sender_id != current_user.id,
+            Message.is_read == False,
+        )
+        .group_by(Message.conversation_id)
+        .all()
+    )
+    unread_map = {cid: int(cnt) for cid, cnt in unread_rows}
+
+    latest_ids_sq = (
+        db.query(func.max(Message.id))
+        .filter(Message.conversation_id.in_(conv_ids))
+        .group_by(Message.conversation_id)
+    )
+    latest_msgs = db.query(Message).filter(Message.id.in_(latest_ids_sq)).all()
+    last_msg_map = {m.conversation_id: m for m in latest_msgs}
 
     results = []
     for c in convs:
-        last_msg = db.query(Message).filter(Message.conversation_id == c.id).order_by(Message.created_at.desc()).first()
-        unread = db.query(Message).filter(
-            Message.conversation_id == c.id,
-            Message.sender_id != current_user.id,
-            Message.is_read == False
-        ).count()
+        last_msg = last_msg_map.get(c.id)
+        unread = unread_map.get(c.id, 0)
 
         other_party = (c.seeker.full_name if c.seeker else "Candidate") if current_user.role == UserRole.RECRUITER else (c.recruiter.full_name if c.recruiter else "Recruiter")
 
@@ -152,7 +181,12 @@ def get_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    conv = (
+        db.query(Conversation)
+        .options(joinedload(Conversation.seeker), joinedload(Conversation.recruiter))
+        .filter(Conversation.id == conv_id)
+        .first()
+    )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -163,15 +197,19 @@ def get_messages(
         if current_user.id != seeker_uid and current_user.id != recruiter_uid:
             raise HTTPException(status_code=403, detail="Unauthorized access to this conversation")
 
-    # Mark incoming messages as read
-    db.query(Message).filter(
-        Message.conversation_id == conv_id,
-        Message.sender_id != current_user.id,
-        Message.is_read == False
-    ).update({"is_read": True})
-    db.commit()
-
     messages = db.query(Message).filter(Message.conversation_id == conv_id).order_by(Message.created_at.asc()).all()
+
+    # Only execute UPDATE + COMMIT when there are actually unread incoming messages
+    if any((not m.is_read and m.sender_id != current_user.id) for m in messages):
+        db.query(Message).filter(
+            Message.conversation_id == conv_id,
+            Message.sender_id != current_user.id,
+            Message.is_read == False
+        ).update({"is_read": True})
+        db.commit()
+        for m in messages:
+            if m.sender_id != current_user.id:
+                m.is_read = True
     
     return [
         {

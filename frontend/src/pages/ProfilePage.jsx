@@ -31,7 +31,7 @@ import {
   AlertCircle,
   ArrowRight,
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import ResumeReviewModal from '../components/ResumeReviewModal';
 import ProfileCareerRecords from '../components/ProfileCareerRecords';
@@ -178,22 +178,20 @@ export default function ProfilePage() {
     setIsDirty(true);
   };
 
-  // Fetch profile & notification preferences based on role
-  const fetchProfile = async () => {
-    setLoading(true);
+  // Fetch profile & notification preferences based on role (SWR-cached for instant transitions)
+  const fetchProfile = async (force = false) => {
+    const profileUrl = isRecruiter ? '/recruiter/profile' : '/seekers/profile';
+    const hasCached = Boolean(getCachedSnapshot(profileUrl));
+    if (!hasCached && !profile) setLoading(true);
     try {
       const savedAvatar = localStorage.getItem(avatarStorageKey);
 
-      const prefsPromise = api
-        .get('/notifications/preferences')
-        .then((res) => res.data)
-        .catch(() => null);
+      const prefsPromise = cachedGet('/notifications/preferences', {}, { force }).catch(() => null);
 
       if (isRecruiter) {
         let recruiterData = {};
         try {
-          const res = await api.get('/recruiter/profile');
-          recruiterData = res.data;
+          recruiterData = await cachedGet('/recruiter/profile', {}, { force });
         } catch {
           recruiterData = user?.profile || {};
         }
@@ -220,8 +218,7 @@ export default function ProfilePage() {
           alert_radius_km: recruiterData.alert_radius_km || 10,
         });
       } else {
-        const res = await api.get('/seekers/profile');
-        const data = res.data;
+        const data = await cachedGet('/seekers/profile', {}, { force });
         const eduList = Array.isArray(data.education) ? data.education : [];
         const edu = eduList.length > 0 ? eduList[0] : {};
         const resolvedAvatar =
@@ -1688,7 +1685,7 @@ export default function ProfilePage() {
           extractedData={extractedData}
           onClose={() => setReviewModalOpen(false)}
           onConfirmed={() => {
-            fetchProfile();
+            fetchProfile(true);
             setReviewModalOpen(false);
           }}
         />

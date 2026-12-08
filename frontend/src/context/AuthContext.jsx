@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import api from '../services/api';
+import api, { clearAllCache } from '../services/api';
 import {
   isSupabaseConfigured,
   supabase,
@@ -91,6 +91,7 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     // Primary fast path: single-round-trip backend login (supports both local & Supabase accounts)
     // Returns a fast local HS256 JWT + full user/profile payload so we avoid duplicate /auth/me & Supabase REST calls
+    clearAllCache();
     const res = await api.post('/auth/login', { email, password });
     const accessToken = res.data.access_token;
     localStorage.setItem('jobhub_token', accessToken);
@@ -148,6 +149,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const demoLogin = async (role) => {
+    clearAllCache();
     const res = await api.post(`/auth/demo-login/${role}`);
     const accessToken = res.data.access_token;
     localStorage.setItem('jobhub_token', accessToken);
@@ -162,6 +164,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    clearAllCache();
     if (isSupabaseConfigured) {
       supabaseSignOut();
     }

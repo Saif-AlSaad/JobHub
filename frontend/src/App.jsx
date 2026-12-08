@@ -1,29 +1,39 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { warmUpBackend } from './services/api';
+import { pageLoaders, prefetchWorkspaceForRole } from './services/prefetch';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import Footer from './components/Footer';
 
-// Pages
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import JobSeekerDashboard from './pages/JobSeekerDashboard';
-import RecruiterDashboard from './pages/RecruiterDashboard';
-import AdminDashboard from './pages/AdminDashboard';
-import JobsSearchPage from './pages/JobsSearchPage';
-import JobDetailsPage from './pages/JobDetailsPage';
-import ApplicationsTrackerPage from './pages/ApplicationsTrackerPage';
-import ProfilePage from './pages/ProfilePage';
-import MessagesPage from './pages/MessagesPage';
-import NotificationsPage from './pages/NotificationsPage';
-import PostJobPage from './pages/PostJobPage';
-import ProfileSetupPage from './pages/ProfileSetupPage';
-import ResumeUploadPage from './pages/ResumeUploadPage';
-import UpdateProfilePage from './pages/UpdateProfilePage';
-import VerifyEmailPage from './pages/VerifyEmailPage';
+// Lazily loaded route chunks for fast initial boot & smooth transitions
+const LoginPage = lazy(pageLoaders.LoginPage);
+const RegisterPage = lazy(pageLoaders.RegisterPage);
+const JobSeekerDashboard = lazy(pageLoaders.JobSeekerDashboard);
+const RecruiterDashboard = lazy(pageLoaders.RecruiterDashboard);
+const AdminDashboard = lazy(pageLoaders.AdminDashboard);
+const JobsSearchPage = lazy(pageLoaders.JobsSearchPage);
+const JobDetailsPage = lazy(pageLoaders.JobDetailsPage);
+const ApplicationsTrackerPage = lazy(pageLoaders.ApplicationsTrackerPage);
+const ProfilePage = lazy(pageLoaders.ProfilePage);
+const MessagesPage = lazy(pageLoaders.MessagesPage);
+const NotificationsPage = lazy(pageLoaders.NotificationsPage);
+const PostJobPage = lazy(pageLoaders.PostJobPage);
+const ProfileSetupPage = lazy(pageLoaders.ProfileSetupPage);
+const ResumeUploadPage = lazy(pageLoaders.ResumeUploadPage);
+const UpdateProfilePage = lazy(pageLoaders.UpdateProfilePage);
+const VerifyEmailPage = lazy(pageLoaders.VerifyEmailPage);
+
+function PageTransitionFallback() {
+  return (
+    <div className="max-w-[1280px] mx-auto px-6 py-10">
+      <div className="h-2 w-32 bg-[#E7E5E4] rounded-full animate-pulse mb-4" />
+      <div className="h-32 w-full bg-white rounded-2xl border border-[#E7E5E4] animate-pulse" />
+    </div>
+  );
+}
 
 function RoleBasedHome() {
   const { user } = useAuth();
@@ -81,11 +91,19 @@ function ProtectedLayout({ children }) {
     return <Navigate to="/" replace />;
   }
 
+  useEffect(() => {
+    if (user && isProfileComplete) {
+      prefetchWorkspaceForRole(user.role);
+    }
+  }, [user?.id, user?.role, isProfileComplete]);
+
   return (
     <div className="min-h-screen flex flex-col bg-background font-sans">
       <Navbar />
       <main className="flex-1 w-full">
-        {children}
+        <Suspense fallback={<PageTransitionFallback />}>
+          {children}
+        </Suspense>
       </main>
       <Footer />
     </div>
@@ -107,7 +125,8 @@ export default function App() {
     <AuthProvider>
       <NotificationProvider>
         <HashRouter>
-          <Routes>
+          <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-background text-xs font-semibold text-secondary">Loading JobHub...</div>}>
+            <Routes>
             {/* Public Auth Routes */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
@@ -217,6 +236,7 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </HashRouter>
       </NotificationProvider>
     </AuthProvider>

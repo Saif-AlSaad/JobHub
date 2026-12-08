@@ -15,7 +15,7 @@ import {
   Share2,
   Plus
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import EmptyState from '../components/EmptyState';
 import JobCard from '../components/JobCard';
 import { useAuth } from '../context/AuthContext';
@@ -25,9 +25,15 @@ export default function JobDetailsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [job, setJob] = useState(null);
-  const [similarJobs, setSimilarJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialJob = getCachedSnapshot(`/jobs/${id}`);
+  const initialJobsPool = getCachedSnapshot('/jobs/', { sort_by: 'best_match' });
+  const [job, setJob] = useState(initialJob);
+  const [similarJobs, setSimilarJobs] = useState(() =>
+    initialJobsPool?.jobs
+      ? initialJobsPool.jobs.filter((j) => String(j.id) !== String(id)).slice(0, 3)
+      : []
+  );
+  const [loading, setLoading] = useState(!initialJob);
   const [error, setError] = useState('');
   
   // Bookmarking & Sharing state
@@ -98,22 +104,26 @@ export default function JobDetailsPage() {
     }
   };
 
-  const fetchJob = useCallback(async () => {
-    setLoading(true);
+  const fetchJob = useCallback(async (force = false) => {
+    const cachedJob = getCachedSnapshot(`/jobs/${id}`);
+    if (!cachedJob && !job) setLoading(true);
     try {
-      const res = await api.get(`/jobs/${id}`);
-      setJob(res.data);
+      const cachedPool = getCachedSnapshot('/jobs/', { sort_by: 'best_match' });
+      const jobPromise = cachedGet(`/jobs/${id}`, {}, { force });
+      const simPromise = cachedPool?.jobs
+        ? Promise.resolve(cachedPool)
+        : cachedGet('/jobs/', { params: { limit: 4 } }).catch(() => null);
 
-      // Also fetch similar jobs in the background
-      try {
-        const simRes = await api.get('/jobs/', { params: { limit: 3 } });
-        const list = (simRes.data.jobs || []).filter(j => String(j.id) !== String(id)).slice(0, 3);
+      const [jobData, simData] = await Promise.all([jobPromise, simPromise]);
+      setJob(jobData);
+      setError('');
+
+      if (simData?.jobs) {
+        const list = simData.jobs.filter((j) => String(j.id) !== String(id)).slice(0, 3);
         setSimilarJobs(list);
-      } catch {
-        // quiet fallback
       }
     } catch (err) {
-      setError(err.message || 'Job not found');
+      if (!job) setError(err.message || 'Job not found');
     } finally {
       setLoading(false);
     }
@@ -135,7 +145,7 @@ export default function JobDetailsPage() {
       });
       setApplySuccess(true);
       setApplyModalOpen(false);
-      await fetchJob();
+      await fetchJob(true);
     } catch (err) {
       alert(err.message || 'Failed to submit application.');
     } finally {

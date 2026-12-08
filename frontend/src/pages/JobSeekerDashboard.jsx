@@ -12,14 +12,15 @@ import {
   Target, 
   ListTodo
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import JobCard from '../components/JobCard';
 import { DashboardSkeleton } from '../components/SkeletonLoader';
 import EmptyState from '../components/EmptyState';
 
 export default function JobSeekerDashboard() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const initialDashboard = getCachedSnapshot('/seekers/dashboard-summary');
+  const [data, setData] = useState(initialDashboard);
+  const [loading, setLoading] = useState(!initialDashboard);
   const [error, setError] = useState('');
   const [selectedHub, setSelectedHub] = useState('All');
   const [radiusFilter, setRadiusFilter] = useState(5);
@@ -37,13 +38,14 @@ export default function JobSeekerDashboard() {
     }
   }, []);
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (force = false) => {
     try {
-      setLoading(true);
-      const res = await api.get('/seekers/dashboard-summary');
-      setData(res.data);
+      if (!data) setLoading(true);
+      const fresh = await cachedGet('/seekers/dashboard-summary', {}, { force });
+      setData(fresh);
+      setError('');
     } catch (err) {
-      setError(err.message || 'Failed to load dashboard data');
+      if (!data) setError(err.message || 'Failed to load dashboard data');
     } finally {
       setLoading(false);
     }
