@@ -13,11 +13,16 @@ import {
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
+let lastWarmupAt = 0;
+
 /**
  * Lightweight non-blocking ping to wake up sleeping backend instances (e.g. Render free tier)
- * while the user is on the login/register screen.
+ * while the user is on the login/register screen or keeps the app open.
  */
-export function warmUpBackend() {
+export function warmUpBackend(force = false) {
+  const now = Date.now();
+  if (!force && now - lastWarmupAt < 30000) return;
+  lastWarmupAt = now;
   const rootUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, '') || '/';
   fetch(rootUrl, { method: 'GET', mode: 'cors' }).catch(() => {});
 }

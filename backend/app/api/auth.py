@@ -1,12 +1,12 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 import requests
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.models.models import User, UserRole, JobSeekerProfile, RecruiterProfile, Company, NotificationPreference, NotificationType
 from app.schemas.schemas import UserRegister, UserLogin, Token, SupabaseSyncRequest
-from app.auth.security import hash_password, verify_password, create_access_token
+from app.auth.security import hash_password, verify_password, needs_password_rehash, create_access_token
 from app.auth.deps import get_current_user
 from app.auth.supabase_auth import auto_provision_supabase_user
 from app.services.notification_service import create_notification
@@ -248,8 +248,21 @@ def register(user_in: UserRegister, db: Session = Depends(get_db)):
         }
     }
 
+def _rehash_user_password_bg(user_id: int, plain_password: str) -> None:
+    """Background task to upgrade legacy slow bcrypt hashes without delaying login response."""
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            user.password_hash = hash_password(plain_password)
+            db.commit()
+    except Exception:
+        pass
+    finally:
+        db.close()
+
 @router.post("/login", response_model=Token)
-def login(credentials: UserLogin, db: Session = Depends(get_db)):
+def login(credentials: UserLogin, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     email = (credentials.email or "").strip().lower()
     user = (
         db.query(User)
@@ -264,6 +277,8 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
     authenticated = False
     if user and user.password_hash and user.password_hash != "supabase_auth_managed":
         authenticated = verify_password(credentials.password, user.password_hash)
+        if authenticated and needs_password_rehash(user.password_hash):
+            background_tasks.add_task(_rehash_user_password_bg, user.id, credentials.password)
 
     # If local check fails, user is missing locally, or managed by Supabase Auth, verify via Supabase Auth
     if not authenticated and settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:

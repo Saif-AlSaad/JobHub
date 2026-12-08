@@ -3,8 +3,6 @@ import os
 import io
 import json
 from typing import Dict, Any, List
-import pdfplumber
-import docx
 from app.ai.llm_client import llm_service
 
 # Comprehensive skill taxonomy
@@ -32,6 +30,7 @@ def extract_text_from_file(file_bytes: bytes, filename: str) -> str:
     
     if lower_name.endswith(".pdf"):
         try:
+            import pdfplumber
             with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
                 for page in pdf.pages:
                     extracted = page.extract_text()
@@ -41,6 +40,7 @@ def extract_text_from_file(file_bytes: bytes, filename: str) -> str:
             text = ""
     elif lower_name.endswith(".docx"):
         try:
+            import docx
             doc = docx.Document(io.BytesIO(file_bytes))
             for para in doc.paragraphs:
                 if para.text:

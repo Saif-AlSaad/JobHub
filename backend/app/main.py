@@ -1,5 +1,7 @@
 import os
 import json
+import threading
+from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Query, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,8 +13,16 @@ from app.models.models import UserRole
 from app.api import auth, jobs, seekers, applications, recruiters, notifications, chat, admin, resume
 from app.websocket.connection_manager import manager
 
-# Create database tables and safe indexes
-init_db()
+if engine.url.drivername.startswith("sqlite"):
+    # Local dev / test SQLite needs tables created synchronously before requests arrive
+    init_db()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # For remote PostgreSQL (Render -> Supabase), verify DDL/backfill in background so $PORT binds immediately
+    if not engine.url.drivername.startswith("sqlite"):
+        threading.Thread(target=init_db, daemon=True).start()
+    yield
 
 # Create uploads directory if not exists
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "..", "uploads")
@@ -21,7 +31,8 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.PROJECT_VERSION,
-    description="JOB HUB - AI-Powered Placement & Semantic Matching Platform"
+    description="JOB HUB - AI-Powered Placement & Semantic Matching Platform",
+    lifespan=lifespan
 )
 
 # CORS configuration

@@ -5,10 +5,16 @@ import jwt
 from app.config import settings
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using bcrypt."""
+    """Hash a plaintext password using bcrypt (rounds=8 for fast verification on low-CPU hosts)."""
     pw_bytes = password.encode('utf-8')
-    salt = bcrypt.gensalt(rounds=10)
+    salt = bcrypt.gensalt(rounds=8)
     return bcrypt.hashpw(pw_bytes, salt).decode('utf-8')
+
+def needs_password_rehash(hashed_password: str) -> bool:
+    """Returns True if an existing bcrypt hash uses a slow cost factor (> 8 rounds)."""
+    if not hashed_password or hashed_password == "supabase_auth_managed":
+        return False
+    return not (hashed_password.startswith("$2b$08$") or hashed_password.startswith("$2a$08$"))
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a plaintext password against a bcrypt hash."""

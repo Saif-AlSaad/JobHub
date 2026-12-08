@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
+import { warmUpBackend } from './services/api';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import Footer from './components/Footer';
@@ -92,6 +93,16 @@ function ProtectedLayout({ children }) {
 }
 
 export default function App() {
+  useEffect(() => {
+    warmUpBackend(true);
+    const keepAlive = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        warmUpBackend(true);
+      }
+    }, 9 * 60 * 1000);
+    return () => clearInterval(keepAlive);
+  }, []);
+
   return (
     <AuthProvider>
       <NotificationProvider>

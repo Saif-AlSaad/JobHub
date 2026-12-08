@@ -75,10 +75,23 @@ def init_db():
         "ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS alert_districts TEXT DEFAULT '[]'" if not is_sqlite else "ALTER TABLE job_seeker_profiles ADD COLUMN alert_districts TEXT DEFAULT '[]'",
     ]
 
-    for stmt in statements:
+    if is_sqlite:
+        for stmt in statements:
+            try:
+                with engine.connect() as conn:
+                    conn.execute(text(stmt))
+                    conn.commit()
+            except Exception:
+                pass
+    else:
+        # Execute all idempotent PostgreSQL DDL statements on a single connection
         try:
             with engine.connect() as conn:
-                conn.execute(text(stmt))
+                for stmt in statements:
+                    try:
+                        conn.execute(text(stmt))
+                    except Exception:
+                        pass
                 conn.commit()
         except Exception:
             pass
@@ -92,6 +105,8 @@ def backfill_job_districts():
     try:
         with engine.connect() as conn:
             rows = conn.execute(text("SELECT id, location_name FROM jobs WHERE district IS NULL")).fetchall()
+            if not rows:
+                return 0
             updated = 0
             for job_id, location_name in rows:
                 district = detect_district(location_name)
@@ -101,7 +116,8 @@ def backfill_job_districts():
                         {"district": district, "id": job_id},
                     )
                     updated += 1
-            conn.commit()
+            if updated:
+                conn.commit()
             return updated
     except Exception:
         return 0

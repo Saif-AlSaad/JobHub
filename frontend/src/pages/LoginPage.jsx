@@ -40,6 +40,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState('');
   const [prefilled, setPrefilled] = useState(false);
 
@@ -62,13 +63,17 @@ export default function LoginPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setWakingServer(false);
     setError('');
+    const slowTimer = setTimeout(() => setWakingServer(true), 3000);
     try {
       await login(email, password);
       navigate('/');
     } catch (err) {
       setError(err.message || 'Invalid email or password. Please try again.');
     } finally {
+      clearTimeout(slowTimer);
+      setWakingServer(false);
       setLoading(false);
     }
   };
@@ -447,7 +452,7 @@ export default function LoginPage() {
               disabled={loading}
               className="w-full py-3 px-5 rounded-xl bg-gradient-to-r from-[#0F766E] to-[#115E59] hover:from-[#115E59] hover:to-[#0F766E] active:scale-[0.99] text-white text-xs sm:text-sm font-bold transition-all shadow-[0_4px_16px_rgba(15,118,110,0.25)] hover:shadow-[0_8px_24px_rgba(15,118,110,0.35)] disabled:opacity-50 flex items-center justify-center gap-2 group cursor-pointer"
             >
-              <span>{loading ? 'Signing In...' : 'Sign In as Job Seeker'}</span>
+              <span>{loading ? (wakingServer ? 'Waking up server...' : 'Signing In...') : 'Sign In as Job Seeker'}</span>
               {!loading && <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
             </button>
           </form>
@@ -623,7 +628,7 @@ export default function LoginPage() {
               disabled={loading}
               className="w-full py-3 px-5 rounded-xl bg-gradient-to-r from-[#F97316] to-[#EA580C] hover:from-[#EA580C] hover:to-[#F97316] active:scale-[0.99] text-white text-xs sm:text-sm font-bold transition-all shadow-[0_4px_16px_rgba(249,115,22,0.25)] hover:shadow-[0_8px_24px_rgba(249,115,22,0.35)] disabled:opacity-50 flex items-center justify-center gap-2 group cursor-pointer"
             >
-              <span>{loading ? 'Signing In...' : 'Sign In as Job Recruiter'}</span>
+              <span>{loading ? (wakingServer ? 'Waking up server...' : 'Signing In...') : 'Sign In as Job Recruiter'}</span>
               {!loading && <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
             </button>
           </form>
