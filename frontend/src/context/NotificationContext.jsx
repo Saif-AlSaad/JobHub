@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api from '../services/api';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import api, { cachedGet } from '../services/api';
 import { useAuth } from './AuthContext';
 
 const NotificationContext = createContext(null);
@@ -10,6 +10,8 @@ export const NotificationProvider = ({ children }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const lastNotifFetchRef = useRef(0);
+  const inflightNotifRef = useRef(null);
 
   const fetchUnreadCount = useCallback(async () => {
     if (!user) return;
@@ -27,20 +29,34 @@ export const NotificationProvider = ({ children }) => {
     }
   }, [user]);
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (force = false) => {
     if (!user) return;
-    setLoading(true);
-    try {
-      const res = await api.get('/notifications/');
-      setNotifications(res.data);
-      const unread = res.data.filter((n) => !n.is_read).length;
-      setUnreadCount(unread);
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-    } finally {
-      setLoading(false);
+    // Deduplicate concurrent & recent notification fetches across page transitions
+    if (inflightNotifRef.current) {
+      return inflightNotifRef.current;
     }
-  }, [user]);
+    const now = Date.now();
+    if (!force && now - lastNotifFetchRef.current < 15000 && notifications.length > 0) {
+      return;
+    }
+    setLoading(notifications.length === 0);
+    const promise = cachedGet('/notifications/', {}, { force })
+      .then((data) => {
+        lastNotifFetchRef.current = Date.now();
+        setNotifications(data);
+        const unread = data.filter((n) => !n.is_read).length;
+        setUnreadCount(unread);
+      })
+      .catch((err) => {
+        console.error('Error fetching notifications:', err);
+      })
+      .finally(() => {
+        inflightNotifRef.current = null;
+        setLoading(false);
+      });
+    inflightNotifRef.current = promise;
+    return promise;
+  }, [user, notifications.length]);
 
   const markAsRead = async (notifId) => {
     try {
@@ -68,18 +84,34 @@ export const NotificationProvider = ({ children }) => {
     setUnreadMessageCount(0);
   }, []);
 
-  // Periodic polling for notifications and unread messages
+  // Periodic visibility-aware polling for notifications and unread messages
   useEffect(() => {
     if (!user) {
       setNotifications([]);
       setUnreadCount(0);
       setUnreadMessageCount(0);
+      lastNotifFetchRef.current = 0;
       return;
     }
 
     fetchUnreadCount();
-    const interval = setInterval(fetchUnreadCount, 6000); // 6 seconds
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchUnreadCount();
+      }
+    }, 15000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchUnreadCount();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [user, fetchUnreadCount]);
 
   return (

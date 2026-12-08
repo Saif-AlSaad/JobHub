@@ -16,7 +16,7 @@ import {
   AlertCircle,
   Download
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import EmptyState from '../components/EmptyState';
 
 const STEPS = [
@@ -84,8 +84,9 @@ const getStatusBadge = (status) => {
 };
 
 export default function ApplicationsTrackerPage() {
-  const [applications, setApplications] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialApps = getCachedSnapshot('/applications/my');
+  const [applications, setApplications] = useState(initialApps || []);
+  const [loading, setLoading] = useState(!initialApps);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'highest_match' | 'company'
@@ -97,11 +98,11 @@ export default function ApplicationsTrackerPage() {
   // Withdrawal confirmation modal
   const [withdrawModalApp, setWithdrawModalApp] = useState(null);
 
-  const fetchApplications = async () => {
-    setLoading(true);
+  const fetchApplications = async (force = false) => {
+    if (!applications.length && !initialApps) setLoading(true);
     try {
-      const res = await api.get('/applications/my');
-      setApplications(res.data || []);
+      const fresh = await cachedGet('/applications/my', {}, { force });
+      setApplications(fresh || []);
     } catch (err) {
       console.error('Failed to load applications:', err);
     } finally {

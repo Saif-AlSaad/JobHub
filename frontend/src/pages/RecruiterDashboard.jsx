@@ -12,13 +12,14 @@ import {
   Search,
   Download
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import { DashboardSkeleton } from '../components/SkeletonLoader';
 import EmptyState from '../components/EmptyState';
 
 export default function RecruiterDashboard() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const initialDashboard = getCachedSnapshot('/recruiter/dashboard');
+  const [data, setData] = useState(initialDashboard);
+  const [loading, setLoading] = useState(!initialDashboard);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [candidateSearch, setCandidateSearch] = useState('');
@@ -26,11 +27,11 @@ export default function RecruiterDashboard() {
   const navigate = useNavigate();
   const { notifications, unreadCount, markAsRead, fetchNotifications } = useNotifications();
 
-  const fetchDashboard = async () => {
-    setLoading(true);
+  const fetchDashboard = async (force = false) => {
+    if (!data) setLoading(true);
     try {
-      const res = await api.get('/recruiter/dashboard');
-      setData(res.data);
+      const fresh = await cachedGet('/recruiter/dashboard', {}, { force });
+      setData(fresh);
     } catch (err) {
       console.error('Failed to load recruiter dashboard:', err);
     } finally {
@@ -47,7 +48,7 @@ export default function RecruiterDashboard() {
     setStatusUpdating(true);
     try {
       await api.put(`/applications/${appId}/status`, { status: newStatus });
-      await fetchDashboard();
+      await fetchDashboard(true);
       if (selectedCandidate && selectedCandidate.application_id === appId) {
         setSelectedCandidate({ ...selectedCandidate, status: newStatus });
       }

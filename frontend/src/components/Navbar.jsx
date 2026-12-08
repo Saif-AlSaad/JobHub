@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
+import { prefetchRoute } from '../services/prefetch';
 
 export default function Navbar() {
   const { user, logout, demoLogin, isProfileComplete } = useAuth();
@@ -131,6 +132,8 @@ export default function Navbar() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    onMouseEnter={() => prefetchRoute(item.to, role)}
+                    onFocus={() => prefetchRoute(item.to, role)}
                     className={`px-3.5 py-1.5 rounded-lg text-xs transition-all duration-150 relative inline-flex items-center gap-1.5 ${
                       isActive
                         ? 'bg-[#CCFBF1] text-[#0F766E] font-semibold shadow-xs'

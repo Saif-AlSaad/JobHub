@@ -1,5 +1,13 @@
 import axios from 'axios';
 import {
+  getCacheKey,
+  getCachedEntry,
+  setCachedEntry,
+  dedupeRequest,
+  invalidateForMutationUrl,
+  clearAllCache,
+} from './cache';
+import {
   MOCK_USERS,
   MOCK_JOBS,
   MOCK_APPLICATIONS,
@@ -401,7 +409,13 @@ function getMockFallbackResponse(config) {
 
 // Response interceptor: graceful fallback on network failure for GitHub Pages preview
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = (response.config?.method || 'get').toLowerCase();
+    if (method !== 'get' && response.config?.url) {
+      invalidateForMutationUrl(response.config.url);
+    }
+    return response;
+  },
   (error) => {
     // Check if network failed or server is unreachable (typical on static GitHub Pages)
     const isNetworkError = !error.response || error.code === 'ERR_NETWORK' || error.message?.includes('Network Error');
@@ -420,5 +434,33 @@ api.interceptors.response.use(
     return Promise.reject(customError);
   }
 );
+
+/**
+ * Synchronous read from the SWR cache so pages render instantly on navigation.
+ */
+export function getCachedSnapshot(url, params) {
+  const entry = getCachedEntry(getCacheKey(url, params));
+  return entry ? entry.data : null;
+}
+
+/**
+ * Stale-while-revalidate GET helper with in-flight request deduplication.
+ */
+export async function cachedGet(url, config = {}, { force = false } = {}) {
+  const key = getCacheKey(url, config?.params);
+  if (!force) {
+    const existing = getCachedEntry(key);
+    if (existing?.isFresh) {
+      return existing.data;
+    }
+  }
+  return dedupeRequest(key, async () => {
+    const res = await api.get(url, config);
+    setCachedEntry(key, res.data);
+    return res.data;
+  });
+}
+
+export { clearAllCache };
 
 export default api;

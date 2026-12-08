@@ -1,7 +1,7 @@
 import json
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.models import (
     Application, Job, JobSeekerProfile, RecruiterProfile, NotificationType, Conversation, Message
@@ -122,7 +122,13 @@ def get_my_applications(
     """
     Returns seeker's applications with horizontal status progression.
     """
-    apps = db.query(Application).filter(Application.seeker_id == seeker.id).order_by(Application.applied_at.desc()).all()
+    apps = (
+        db.query(Application)
+        .options(joinedload(Application.job).joinedload(Job.company))
+        .filter(Application.seeker_id == seeker.id)
+        .order_by(Application.applied_at.desc())
+        .all()
+    )
     results = []
     for a in apps:
         job = a.job
@@ -159,7 +165,12 @@ def get_job_candidates(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    applications = db.query(Application).filter(Application.job_id == job_id).all()
+    applications = (
+        db.query(Application)
+        .options(joinedload(Application.seeker))
+        .filter(Application.job_id == job_id)
+        .all()
+    )
     
     candidates = []
     for app in applications:

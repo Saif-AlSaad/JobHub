@@ -16,15 +16,35 @@ import {
   Wifi, 
   Filter
 } from 'lucide-react';
-import api from '../services/api';
+import api, { cachedGet, getCachedSnapshot } from '../services/api';
 import JobCard from '../components/JobCard';
 import { CardSkeleton } from '../components/SkeletonLoader';
 
 export default function JobsSearchPage() {
   const [searchParams] = useSearchParams();
 
-  const [jobs, setJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialParams = useMemo(() => {
+    const p = {};
+    const qVal = searchParams.get('q');
+    const locVal = searchParams.get('location');
+    const jtVal = searchParams.get('job_type');
+    const sbVal = searchParams.get('sort_by') || 'best_match';
+    const mmVal = searchParams.get('min_match');
+    const rVal = searchParams.get('radius_km');
+    const remVal = searchParams.get('remote') === 'true';
+    if (qVal) p.q = qVal;
+    if (locVal && locVal !== 'all') p.location = locVal;
+    if (jtVal && jtVal !== 'all') p.job_type = jtVal;
+    if (sbVal) p.sort_by = sbVal;
+    if (mmVal) p.min_match = mmVal;
+    if (rVal) p.radius_km = rVal;
+    if (remVal) p.is_remote = true;
+    return p;
+  }, []);
+
+  const initialJobsData = getCachedSnapshot('/jobs/', initialParams);
+  const [jobs, setJobs] = useState(initialJobsData?.jobs || []);
+  const [loading, setLoading] = useState(!initialJobsData);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
   const [location, setLocation] = useState(searchParams.get('location') || '');
   const [jobType, setJobType] = useState(searchParams.get('job_type') || '');
@@ -53,20 +73,27 @@ export default function JobsSearchPage() {
     return () => window.removeEventListener('jobhub_saved_updated', handleSavedChange);
   }, [loadSavedIds]);
 
-  const fetchJobs = async () => {
-    setLoading(true);
-    try {
-      const params = {};
-      if (searchQuery) params.q = searchQuery;
-      if (location && location !== 'all') params.location = location;
-      if (jobType && jobType !== 'all') params.job_type = jobType;
-      if (sortBy) params.sort_by = sortBy;
-      if (minMatch) params.min_match = minMatch;
-      if (radiusKm) params.radius_km = radiusKm;
-      if (remoteOnly) params.is_remote = true;
+  const fetchJobs = async (force = false) => {
+    const params = {};
+    if (searchQuery) params.q = searchQuery;
+    if (location && location !== 'all') params.location = location;
+    if (jobType && jobType !== 'all') params.job_type = jobType;
+    if (sortBy) params.sort_by = sortBy;
+    if (minMatch) params.min_match = minMatch;
+    if (radiusKm) params.radius_km = radiusKm;
+    if (remoteOnly) params.is_remote = true;
 
-      const res = await api.get('/jobs/', { params });
-      setJobs(res.data.jobs || []);
+    const cached = getCachedSnapshot('/jobs/', params);
+    if (cached) {
+      setJobs(cached.jobs || []);
+      setLoading(false);
+    } else if (jobs.length === 0) {
+      setLoading(true);
+    }
+
+    try {
+      const data = await cachedGet('/jobs/', { params }, { force });
+      setJobs(data.jobs || []);
     } catch (err) {
       console.error('Failed to search jobs:', err);
     } finally {

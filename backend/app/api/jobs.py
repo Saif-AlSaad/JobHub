@@ -1,7 +1,7 @@
 import json
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
 from app.database import get_db
 from app.models.models import Job, Company, RecruiterProfile, JobSeekerProfile, Application, User, UserRole
@@ -118,7 +118,7 @@ def list_jobs(
     Search and filter jobs with AI matching scores and location awareness.
     """
     search_query = q or search
-    query = db.query(Job).filter(Job.status == "ACTIVE")
+    query = db.query(Job).options(joinedload(Job.company)).filter(Job.status == "ACTIVE")
     
     if location and location.lower() != "all":
         query = query.filter(Job.location_name.ilike(f"%{location}%"))
@@ -131,11 +131,11 @@ def list_jobs(
 
     all_jobs = query.all()
 
-    # If current user is a job seeker, calculate real-time match info
+    # If current user is a job seeker, calculate real-time match info (reuse eager-loaded profile)
     seeker_profile = None
     seeker_dict = None
     if current_user and current_user.role == UserRole.JOB_SEEKER:
-        seeker_profile = db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
+        seeker_profile = current_user.seeker_profile or db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
         if seeker_profile:
             seeker_dict = {
                 "skills": json.loads(seeker_profile.skills or "[]"),
@@ -268,7 +268,7 @@ def get_job_details(
     """
     Returns complete job details, including AI match explanation and skill comparison.
     """
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.query(Job).options(joinedload(Job.company)).filter(Job.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -288,7 +288,7 @@ def get_job_details(
     applied_status = None
 
     if current_user and current_user.role == UserRole.JOB_SEEKER:
-        seeker = db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
+        seeker = current_user.seeker_profile or db.query(JobSeekerProfile).filter(JobSeekerProfile.user_id == current_user.id).first()
         if seeker:
             seeker_dict = {
                 "skills": json.loads(seeker.skills or "[]"),
