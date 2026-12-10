@@ -35,6 +35,21 @@ export function warmUpBackend(force = false) {
   fetch(rootUrl, { method: 'GET', mode: 'cors' }).catch(() => {});
 }
 
+/**
+ * Builds the WebSocket endpoint URL matching API_BASE_URL.
+ */
+export function getWebSocketUrl(userId, token) {
+  if (!userId || !token) return null;
+  let base = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
+  if (!base || base.startsWith('/')) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    base = `${proto}//${window.location.host}${base}`;
+  } else {
+    base = base.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+  }
+  return `${base}/ws/${userId}?token=${encodeURIComponent(token)}`;
+}
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
@@ -441,6 +456,13 @@ api.interceptors.response.use(
 export function getCachedSnapshot(url, params) {
   const entry = getCachedEntry(getCacheKey(url, params));
   return entry ? entry.data : null;
+}
+
+/**
+ * Writes an updated snapshot directly into the SWR cache (used for optimistic & real-time updates).
+ */
+export function setCachedSnapshot(url, data, params) {
+  setCachedEntry(getCacheKey(url, params), data);
 }
 
 /**

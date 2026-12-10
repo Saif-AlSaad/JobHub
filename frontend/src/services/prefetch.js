@@ -59,7 +59,13 @@ export function prefetchRoute(path, role = 'JOB_SEEKER') {
     cachedGet('/applications/my').catch(() => {});
   } else if (path.startsWith('/messages')) {
     preloadChunk('MessagesPage');
-    cachedGet('/chat/conversations').catch(() => {});
+    cachedGet('/chat/conversations')
+      .then((convs) => {
+        if (Array.isArray(convs) && convs.length > 0) {
+          cachedGet(`/chat/conversations/${convs[0].id}/messages`).catch(() => {});
+        }
+      })
+      .catch(() => {});
   } else if (path.startsWith('/profile')) {
     preloadChunk('ProfilePage');
     const profileUrl = role === 'RECRUITER' ? '/recruiter/profile' : '/seekers/profile';

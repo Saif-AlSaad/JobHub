@@ -1,9 +1,9 @@
 import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.models.models import Conversation, Message, User, UserRole, JobSeekerProfile, RecruiterProfile, Job, NotificationType
 from app.auth.deps import get_current_user
 from app.schemas.schemas import MessageCreate
@@ -98,30 +98,25 @@ def get_unread_count(
     db: Session = Depends(get_db)
 ):
     """
-    Returns the total count of unread incoming chat messages for the current user.
+    Returns the total count of unread incoming chat messages for the current user in 1 query.
     """
+    q = db.query(func.count(Message.id)).join(Conversation, Message.conversation_id == Conversation.id).filter(
+        Message.sender_id != current_user.id,
+        Message.is_read == False
+    )
+
     if current_user.role == UserRole.JOB_SEEKER:
         seeker = current_user.seeker_profile
         if not seeker:
             return {"unread_count": 0}
-        conv_ids = [c[0] for c in db.query(Conversation.id).filter(Conversation.seeker_id == seeker.id).all()]
+        q = q.filter(Conversation.seeker_id == seeker.id)
     elif current_user.role == UserRole.RECRUITER:
         recruiter = current_user.recruiter_profile
         if not recruiter:
             return {"unread_count": 0}
-        conv_ids = [c[0] for c in db.query(Conversation.id).filter(Conversation.recruiter_id == recruiter.id).all()]
-    else:
-        conv_ids = [c[0] for c in db.query(Conversation.id).all()]
+        q = q.filter(Conversation.recruiter_id == recruiter.id)
 
-    if not conv_ids:
-        return {"unread_count": 0}
-
-    count = db.query(Message).filter(
-        Message.conversation_id.in_(conv_ids),
-        Message.sender_id != current_user.id,
-        Message.is_read == False
-    ).count()
-
+    count = int(q.scalar() or 0)
     return {"unread_count": count}
 
 @router.post("/start")
@@ -139,7 +134,7 @@ def start_conversation(
     if not job_id:
         raise HTTPException(status_code=400, detail="Job ID required to start conversation.")
 
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.query(Job).options(joinedload(Job.recruiter)).filter(Job.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
 
@@ -175,9 +170,32 @@ def start_conversation(
 
     return {"conversation_id": conv.id}
 
+def _create_message_notification_bg(
+    recipient_user_id: int,
+    sender_name: str,
+    job_title: str,
+    conv_id: int
+) -> None:
+    """Runs message notification persistence in background so send_message returns immediately."""
+    db = SessionLocal()
+    try:
+        create_notification(
+            db=db,
+            user_id=recipient_user_id,
+            notification_type=NotificationType.MESSAGE,
+            title="New Message",
+            message=f"{sender_name} sent you a message regarding {job_title}.",
+            link=f"/messages?conversation_id={conv_id}"
+        )
+    except Exception:
+        pass
+    finally:
+        db.close()
+
 @router.get("/conversations/{conv_id}/messages")
 def get_messages(
     conv_id: int,
+    after_id: Optional[int] = Query(None, description="Return only messages with id > after_id for incremental polling"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -197,7 +215,11 @@ def get_messages(
         if current_user.id != seeker_uid and current_user.id != recruiter_uid:
             raise HTTPException(status_code=403, detail="Unauthorized access to this conversation")
 
-    messages = db.query(Message).filter(Message.conversation_id == conv_id).order_by(Message.created_at.asc()).all()
+    msg_q = db.query(Message).filter(Message.conversation_id == conv_id)
+    if after_id is not None:
+        msg_q = msg_q.filter(Message.id > after_id)
+
+    messages = msg_q.order_by(Message.created_at.asc(), Message.id.asc()).all()
 
     # Only execute UPDATE + COMMIT when there are actually unread incoming messages
     if any((not m.is_read and m.sender_id != current_user.id) for m in messages):
@@ -227,10 +249,20 @@ def get_messages(
 async def send_message(
     conv_id: int,
     msg_in: MessageCreate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    conv = (
+        db.query(Conversation)
+        .options(
+            joinedload(Conversation.seeker),
+            joinedload(Conversation.recruiter),
+            joinedload(Conversation.job),
+        )
+        .filter(Conversation.id == conv_id)
+        .first()
+    )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -241,44 +273,42 @@ async def send_message(
         if current_user.id != seeker_uid and current_user.id != recruiter_uid:
             raise HTTPException(status_code=403, detail="Unauthorized to message in this conversation")
 
+    now = datetime.datetime.now(datetime.timezone.utc)
     message = Message(
         conversation_id=conv_id,
         sender_id=current_user.id,
         content=msg_in.content,
-        is_read=False
+        is_read=False,
+        created_at=now
     )
     db.add(message)
-    conv.updated_at = datetime.datetime.utcnow()
+    conv.updated_at = now
     db.commit()
-    db.refresh(message)
+
+    created_iso = message.created_at.isoformat() if message.created_at else now.isoformat()
 
     # Determine recipient
     recipient_user_id = recruiter_uid if current_user.id == seeker_uid else seeker_uid
     
-    # Broadcast via WebSocket if recipient is online
+    # Broadcast via WebSocket if recipient is online and schedule notification DB write in background
     if recipient_user_id:
         await manager.send_personal_message({
             "type": "NEW_MESSAGE",
             "conversation_id": conv_id,
             "message": {
                 "id": message.id,
+                "conversation_id": conv_id,
                 "sender_id": message.sender_id,
+                "is_me": False,
                 "content": message.content,
-                "created_at": message.created_at.isoformat()
+                "is_read": False,
+                "created_at": created_iso
             }
         }, user_id=recipient_user_id)
 
-        # Send Notification
         sender_name = current_user.seeker_profile.full_name if current_user.seeker_profile else (current_user.recruiter_profile.full_name if current_user.recruiter_profile else "A user")
         job_title = conv.job.title if conv.job else "a job"
-        create_notification(
-            db=db,
-            user_id=recipient_user_id,
-            notification_type=NotificationType.MESSAGE,
-            title="New Message",
-            message=f"{sender_name} sent you a message regarding {job_title}.",
-            link=f"/messages?conversation_id={conv_id}"
-        )
+        background_tasks.add_task(_create_message_notification_bg, recipient_user_id, sender_name, job_title, conv_id)
 
     return {
         "id": message.id,
@@ -287,5 +317,5 @@ async def send_message(
         "is_me": True,
         "content": message.content,
         "is_read": False,
-        "created_at": message.created_at.isoformat()
+        "created_at": created_iso
     }
