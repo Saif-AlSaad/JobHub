@@ -45,6 +45,7 @@
 - [⚙️ Configuration & Environment Variables](#-configuration--environment-variables)
 - [⚡ Supabase Integration & Setup Guide (PostgreSQL, Auth & Storage)](#-supabase-integration--setup-guide-postgresql-auth--storage)
 - [🌱 Database Reseeding](#-database-reseeding)
+- [👨‍💻 Authors](#-authors)
 
 ---
 
@@ -651,6 +652,16 @@ cd backend
 python seed_data.py
 ```
 This re-creates all tables, populates 12 tech companies, 32 jobs, 20 job seekers, sample applications, match records, and conversations.
+
+---
+
+## 👨‍💻 Authors
+
+| Name | Role | Focus Areas | Branch / Contact |
+| :--- | :--- | :--- | :--- |
+| **Saif Al Saad** | **Team Lead** | Architecture, Full-Stack Core, Supabase Cloud, Real-Time Chat, Performance & Deployment | [@Saif-AlSaad](https://github.com/Saif-AlSaad) · [`Saif`](https://github.com/Saif-AlSaad/JobHub/tree/Saif) · `alsaad15062002@gmail.com` |
+| **Nadim** | **Team Member** | Recruiter Lifecycle, Onboarding & Profile Guards, QA & Platform Stability | [`Nadim`](https://github.com/Saif-AlSaad/JobHub/tree/Nadim) · `nadim153rahman@gmail.com` |
+| **Rizvi Sarkar** | **Team Member** | District & Range AI Job Alerts, Location Services & Gemini AI Integration | [`Rizvi`](https://github.com/Saif-AlSaad/JobHub/tree/Rizvi) · `rifat6rizvi7@gmail.com` |
 
 ---
 
